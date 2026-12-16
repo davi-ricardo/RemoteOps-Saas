@@ -1,6 +1,6 @@
 import { usePreferences } from '../contexts/PreferencesContext';
 
-const GroupsTable = ({ groups, onEditGroup, onDeleteGroup, onViewDevices }) => {
+const GroupsTable = ({ groups, canManage = true, onEditGroup, onDeleteGroup, onViewDevices }) => {
   const { preferences } = usePreferences();
 
   // Verifica se o tema atual é claro
@@ -54,23 +54,33 @@ const GroupsTable = ({ groups, onEditGroup, onDeleteGroup, onViewDevices }) => {
                 <td className="px-6 py-4">
                   <div className="flex gap-2">
                     <button
+                      type="button"
                       onClick={() => onViewDevices(group.id)}
+                      aria-label={`Ver dispositivos do grupo ${group.name}`}
                       className="px-3 py-1.5 text-sm text-primary hover:bg-primary/10 rounded-lg transition-all border border-border"
                     >
                       Ver IDs
                     </button>
-                    <button
-                      onClick={() => onEditGroup(group)}
-                      className="px-3 py-1.5 text-sm text-text-secondary hover:bg-surface rounded-lg transition-all border border-border"
-                    >
-                      Editar
-                    </button>
-                    <button
-                      onClick={() => onDeleteGroup(group.id)}
-                      className="px-3 py-1.5 text-sm text-danger hover:bg-danger/10 rounded-lg transition-all border border-border"
-                    >
-                      Excluir
-                    </button>
+                    {canManage && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onEditGroup(group)}
+                          aria-label={`Editar grupo ${group.name}`}
+                          className="px-3 py-1.5 text-sm text-text-secondary hover:bg-surface rounded-lg transition-all border border-border"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteGroup(group)}
+                          aria-label={`Excluir grupo ${group.name}`}
+                          className="px-3 py-1.5 text-sm text-danger hover:bg-danger/10 rounded-lg transition-all border border-border"
+                        >
+                          Excluir
+                        </button>
+                      </>
+                    )}
                   </div>
                 </td>
               </tr>

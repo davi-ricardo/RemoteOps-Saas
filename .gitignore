@@ -7,18 +7,20 @@ frontend/node_modules/
 dist/
 frontend/dist/
 *.log
+*.tmp
+*.swp
 
-# Arquivos de configuração sensíveis (não subir para o GitHub!)
-docker-compose.yml
-
-# Dados do Docker (IMPORTANTE: não subir o banco de dados)
-pgdata/
-data/
-
-# Variáveis de ambiente
+# Segredos e variáveis de ambiente
 .env
+.env.*
+!.env.example
 api/.env
 frontend/.env
+deploy/k3s/01-secrets.yaml
+
+# Dados persistentes locais (Docker)
+pgdata/
+data/
 
 # IDE e Sistema
 .vscode/

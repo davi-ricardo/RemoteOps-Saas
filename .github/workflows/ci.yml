@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - fix/security-hardening
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  api-test-and-audit:
+    name: API Test and Security Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./api
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: api/package-lock.json
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Validate JavaScript syntax
+        run: find src -name "*.js" -exec node --check {} +
+
+      - name: Run integration tests
+        env:
+          JWT_SECRET: ci-dummy-jwt-secret-minimum-32-chars-long
+          ADMIN_EMAIL: ci-admin@remoteops.local
+          ADMIN_PASSWORD: ci-dummy-admin-password-123
+          RUSTDESK_INGEST_SECRET: ci-dummy-ingest-secret-24-chars
+        run: npm test
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  frontend-build-and-audit:
+    name: Frontend Build and Security Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high

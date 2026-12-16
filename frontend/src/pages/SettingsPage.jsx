@@ -1,15 +1,17 @@
 import { useState, useEffect } from "react";
+import { User, Shield, Bell, Sliders, Info } from "lucide-react";
 import api from "../services/api";
 import SettingsSection from "../components/SettingsSection";
-import SettingsRadioGroup from "../components/SettingsRadioGroup";
 import SettingsToggle from "../components/SettingsToggle";
 import Modal from "../components/Modal";
 import { usePreferences } from "../contexts/PreferencesContext";
+import { useToast } from "../contexts/ToastContext";
 
 const SettingsPage = ({ currentUser, setCurrentUser }) => {
   // App info state
   const [appInfo, setAppInfo] = useState(null);
   const { preferences, savePreferences } = usePreferences();
+  const { toast } = useToast();
 
   // User profile state
   const [editingProfile, setEditingProfile] = useState(false);
@@ -49,10 +51,9 @@ const SettingsPage = ({ currentUser, setCurrentUser }) => {
       setCurrentUser(response.data.user);
       localStorage.setItem("currentUser", JSON.stringify(response.data.user));
       setEditingProfile(false);
-      alert("Perfil atualizado com sucesso!");
+      toast.success("Perfil atualizado com sucesso!");
     } catch (err) {
-      console.error("Failed to update profile:", err);
-      alert("Erro ao atualizar perfil");
+      toast.error(err.response?.data?.error || "Erro ao atualizar perfil");
     }
   };
 
@@ -60,7 +61,7 @@ const SettingsPage = ({ currentUser, setCurrentUser }) => {
   const handleChangePassword = async (e) => {
     e.preventDefault();
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      alert("As senhas não coincidem!");
+      toast.error("As senhas não coincidem!");
       return;
     }
     try {
@@ -74,17 +75,16 @@ const SettingsPage = ({ currentUser, setCurrentUser }) => {
         newPassword: "",
         confirmPassword: "",
       });
-      alert("Senha alterada com sucesso!");
+      toast.success("Senha alterada com sucesso!");
     } catch (err) {
-      console.error("Failed to change password:", err);
-      alert("Erro ao alterar senha: " + (err.response?.data?.error || err.message));
+      toast.error(err.response?.data?.error || "Erro ao alterar senha");
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Profile Section */}
-      <SettingsSection icon="👤" title="Perfil">
+      <SettingsSection icon={<User className="w-6 h-6 text-primary" />} title="Perfil">
         <div className="flex items-center gap-4">
           <div className="w-20 h-20 rounded-full bg-gradient-to-br from-primary to-info flex items-center justify-center text-2xl font-bold text-white">
             {currentUser?.username?.[0]?.toUpperCase() || "U"}
@@ -114,7 +114,7 @@ const SettingsPage = ({ currentUser, setCurrentUser }) => {
 
 
       {/* Security Section */}
-      <SettingsSection icon="🔐" title="Segurança">
+      <SettingsSection icon={<Shield className="w-6 h-6 text-primary" />} title="Segurança">
         <div className="space-y-4">
           <button
             type="button"
@@ -138,7 +138,7 @@ const SettingsPage = ({ currentUser, setCurrentUser }) => {
       </SettingsSection>
 
       {/* Notifications Section */}
-      <SettingsSection icon="🔔" title="Notificações">
+      <SettingsSection icon={<Bell className="w-6 h-6 text-primary" />} title="Notificações">
         <SettingsToggle
           label="Novo relatório criado"
           checked={preferences.notifNewReport}
@@ -170,7 +170,7 @@ const SettingsPage = ({ currentUser, setCurrentUser }) => {
       </SettingsSection>
 
       {/* Preferences Section */}
-      <SettingsSection icon="🖥️" title="Preferências">
+      <SettingsSection icon={<Sliders className="w-6 h-6 text-primary" />} title="Preferências">
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-text-secondary mb-2">
@@ -226,7 +226,7 @@ const SettingsPage = ({ currentUser, setCurrentUser }) => {
 
       {/* About Section */}
       {appInfo && (
-        <SettingsSection icon="ℹ️" title="Sobre">
+        <SettingsSection icon={<Info className="w-6 h-6 text-primary" />} title="Sobre">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="text-sm text-text-secondary">
               <p className="text-text-secondary font-semibold">

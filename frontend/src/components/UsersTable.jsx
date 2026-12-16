@@ -64,14 +64,18 @@ const UsersTable = ({ users, onEditUser, onToggleUserStatus }) => {
                 <td className="px-6 py-4">
                   <div className="flex gap-2">
                     <button
+                      type="button"
                       onClick={() => onEditUser(user)}
+                      aria-label={`Editar usuário ${user.username || user.email}`}
                       className="px-3 py-1.5 text-sm text-text-secondary hover:bg-surface rounded-lg transition-all border border-border"
                     >
                       Editar
                     </button>
                     {user.username !== 'administrador' && (
                       <button
-                        onClick={() => onToggleUserStatus(user.id, user.is_active)}
+                        type="button"
+                        onClick={() => onToggleUserStatus(user)}
+                        aria-label={`${user.is_active ? 'Desativar' : 'Ativar'} usuário ${user.username || user.email}`}
                         className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-all border border-border ${
                           user.is_active 
                             ? 'text-danger hover:bg-danger/10' 

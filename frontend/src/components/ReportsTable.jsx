@@ -155,7 +155,9 @@ const ReportsTable = ({ reports, serviceCategories, onClassifyLog, exportMonth, 
                 <td className="px-6 py-4">
                   <div className="flex gap-2">
                     <button
+                      type="button"
                       onClick={() => onClassifyLog(log)}
+                      aria-label={`Classificar conexão ${log.id}`}
                       className="px-3 py-1.5 text-sm text-text-secondary hover:bg-surface rounded-lg transition-all border border-border"
                     >
                       Classificar

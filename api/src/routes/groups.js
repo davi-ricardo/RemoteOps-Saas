@@ -1,13 +1,11 @@
 const express = require("express");
 const router = express.Router();
 const groupController = require("../controllers/groups");
+const { authenticate, adminOnly } = require("../middleware/auth");
 
-// Middleware de auth (reutilizando lógica simples por enquanto)
-const authMiddleware = (req, res, next) => next();
-
-router.get("/", authMiddleware, groupController.listGroups);
-router.post("/", authMiddleware, groupController.createGroup);
-router.put("/:id", authMiddleware, groupController.updateGroup);
-router.delete("/:id", authMiddleware, groupController.deleteGroup);
+router.get("/", authenticate, groupController.listGroups);
+router.post("/", authenticate, adminOnly, groupController.createGroup);
+router.put("/:id", authenticate, adminOnly, groupController.updateGroup);
+router.delete("/:id", authenticate, adminOnly, groupController.deleteGroup);
 
 module.exports = router;

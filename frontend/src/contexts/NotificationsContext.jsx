@@ -11,15 +11,8 @@ const typeToPrefKey = {
   permission_change: "notifPermissionChanges"
 };
 
-// Mock notifications for testing
-const mockNotifications = [
-  { id: 1, type: "new_report", title: "Novo relatório criado", message: "Um novo relatório de conexão foi gerado", read: false, createdAt: new Date() },
-  { id: 2, type: "system_update", title: "Atualização do sistema", message: "Nova versão do sistema disponível", read: false, createdAt: new Date(Date.now() - 3600000) },
-  { id: 3, type: "admin_alert", title: "Aviso administrativo", message: "Manutenção programada para amanhã", read: true, createdAt: new Date(Date.now() - 86400000) },
-];
-
 export const NotificationsProvider = ({ children }) => {
-  const [notifications, setNotifications] = useState(mockNotifications);
+  const [notifications, setNotifications] = useState([]);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const { preferences } = usePreferences();
 

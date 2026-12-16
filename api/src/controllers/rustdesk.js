@@ -1,91 +1,154 @@
-const fs = require('fs');
+const fs = require("fs");
+const ExcelJS = require("exceljs");
 const db = require("../db");
+const {
+  heartbeatSchema,
+  sysinfoSchema,
+  connectionEventSchema,
+  hbbrIngestSchema
+} = require("../validators/rustdeskSchemas");
+
+const DEVICE_ID_REGEX = /^[a-zA-Z0-9._-]{1,50}$/;
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const sanitizeString = (value, maxLength) => {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+  if (!cleaned) return null;
+  return cleaned.slice(0, maxLength);
+};
+
+const isValidDeviceId = (value) =>
+  typeof value === "string" && DEVICE_ID_REGEX.test(value.trim());
+
+const sanitizeExcelCell = (value) => {
+  if (value === null || value === undefined) return "";
+  const str = String(value);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+};
 
 exports.getServerInfo = async (req, res) => {
   try {
-    const publicKeyPath = '/root/id_ed25519.pub';
-    let publicKey = process.env.RUSTDESK_KEY || 'Key not found';
+    const publicKeyPath = "/root/id_ed25519.pub";
+    let filePublicKey = "";
 
     if (fs.existsSync(publicKeyPath)) {
-      publicKey = fs.readFileSync(publicKeyPath, 'utf8').trim();
+      filePublicKey = fs.readFileSync(publicKeyPath, "utf8").trim();
     }
 
-    // Tenta buscar as configurações do banco primeiro
     const dbSettings = await db.query(`
-      SELECT key, value FROM app_settings 
+      SELECT key, value FROM app_settings
       WHERE key IN ('id_server', 'relay_server', 'rustdesk_key')
     `);
 
     const settings = {};
-    dbSettings.rows.forEach(row => {
+    dbSettings.rows.forEach((row) => {
       settings[row.key] = row.value;
     });
 
+    const serverHost = process.env.RUSTDESK_SERVER_HOST || "";
+    const envPublicKey = process.env.RUSTDESK_PUBLIC_KEY || "";
+
     res.json({
-      idServer: settings.id_server || process.env.ID_SERVER || '76.13.174.204',
-      relayServer: settings.relay_server || process.env.RELAY_SERVER || '76.13.174.204',
-      key: settings.rustdesk_key || publicKey
+      idServer: settings.id_server || serverHost,
+      relayServer: settings.relay_server || serverHost,
+      key: settings.rustdesk_key || filePublicKey || envPublicKey
     });
   } catch (err) {
-    console.error('Error reading RustDesk key:', err);
-    res.status(500).json({ error: 'Failed to get server info' });
+    console.error("Error reading server info:", err.message);
+    res.status(500).json({ error: "Failed to get server info" });
   }
 };
 
 exports.getTodayConnections = async (req, res) => {
   try {
     const result = await db.query(`
-      SELECT COUNT(*) as count
+      SELECT COUNT(*)::int AS count
       FROM connection_logs
-      WHERE DATE(timestamp) = CURRENT_DATE
+      WHERE (timestamp AT TIME ZONE 'America/Cuiaba')::date = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Cuiaba')::date
         AND action IN ('start', 'open')
     `);
-    res.json({ count: parseInt(result.rows[0].count) });
+    res.json({ count: result.rows[0].count });
   } catch (err) {
-    console.error("Error fetching today connections:", err);
+    console.error("Error fetching today connections:", err.message);
     res.status(500).json({ error: "Failed to fetch today connections" });
   }
 };
 
-exports.clientLogin = (req, res) => {
-  const { username } = req.body;
-  res.json({
-    access_token: "fake-client-token",
-    user: { name: username || "User" }
-  });
-};
-
 exports.heartbeat = async (req, res) => {
-  // Log para depuração na VPS (docker logs rustdesk-saas-api-1)
-  console.log("Heartbeat recebido:", JSON.stringify(req.body));
-  
-  // O RustDesk Client pode enviar os dados de formas diferentes
-  const { id, uuid, username, hostname, os } = req.body;
-  const device_id = id || req.body.device_id;
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-
-  if (!device_id) {
-    console.log("Aviso: Heartbeat sem device_id");
-    return res.json({ status: "ok" }); // Retorna ok para o client não reclamar
+  const parsed = heartbeatSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid heartbeat payload",
+      details: parsed.error.flatten().fieldErrors
+    });
   }
 
+  const { device_id: deviceId, uuid, username, hostname, os } = parsed.data;
+  const ip = sanitizeString(req.ip || req.socket?.remoteAddress || "", 45);
+
   try {
-    await db.query(`
+    await db.query(
+      `
       INSERT INTO devices (device_id, uuid, username, hostname, ip_address, os, last_seen)
       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
       ON CONFLICT (device_id) DO UPDATE SET
-        uuid = EXCLUDED.uuid,
-        username = EXCLUDED.username,
-        hostname = EXCLUDED.hostname,
-        ip_address = EXCLUDED.ip_address,
-        os = EXCLUDED.os,
+        uuid = COALESCE(EXCLUDED.uuid, devices.uuid),
+        username = COALESCE(EXCLUDED.username, devices.username),
+        hostname = COALESCE(EXCLUDED.hostname, devices.hostname),
+        ip_address = COALESCE(EXCLUDED.ip_address, devices.ip_address),
+        os = COALESCE(EXCLUDED.os, devices.os),
         last_seen = CURRENT_TIMESTAMP
-    `, [device_id, uuid, username, hostname, ip, os]);
+      `,
+      [deviceId, uuid, username, hostname, ip, os]
+    );
 
     res.json({ status: "ok" });
   } catch (err) {
-    console.error("Erro ao processar heartbeat no banco:", err);
+    console.error("Error processing heartbeat:", err.message);
     res.status(500).json({ error: "Failed to process heartbeat" });
+  }
+};
+
+exports.sysinfo = async (req, res) => {
+  const parsed = sysinfoSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid sysinfo payload",
+      details: parsed.error.flatten().fieldErrors
+    });
+  }
+
+  const { device_id: deviceId, uuid, username, hostname, os } = parsed.data;
+  if (!deviceId) {
+    return res.json({ status: "ok" });
+  }
+
+  const ip = sanitizeString(req.ip || req.socket?.remoteAddress || "", 45);
+
+  try {
+    await db.query(
+      `
+      INSERT INTO devices (device_id, uuid, username, hostname, ip_address, os, last_seen)
+      VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+      ON CONFLICT (device_id) DO UPDATE SET
+        uuid = COALESCE(EXCLUDED.uuid, devices.uuid),
+        username = COALESCE(EXCLUDED.username, devices.username),
+        hostname = COALESCE(EXCLUDED.hostname, devices.hostname),
+        ip_address = COALESCE(EXCLUDED.ip_address, devices.ip_address),
+        os = COALESCE(EXCLUDED.os, devices.os),
+        last_seen = CURRENT_TIMESTAMP
+      `,
+      [deviceId, uuid, username, hostname, ip, os]
+    );
+
+    res.json({ status: "ok" });
+  } catch (err) {
+    console.error("Error processing sysinfo:", err.message);
+    res.status(500).json({ error: "Failed to process sysinfo" });
   }
 };
 
@@ -101,255 +164,301 @@ exports.getDevices = async (req, res) => {
     `);
     res.json(result.rows);
   } catch (err) {
-    console.error("Error fetching devices:", err);
+    console.error("Error fetching devices:", err.message);
     res.status(500).json({ error: "Failed to fetch devices" });
   }
 };
 
 // Address Book - Salvar ou atualizar apelido e grupo
 exports.saveAlias = async (req, res) => {
-  const { device_id, alias, tags, group_id } = req.body;
-  if (!device_id) return res.status(400).json({ error: "Missing device_id" });
+  const { device_id, alias, tags, group_id } = req.body || {};
+  if (!isValidDeviceId(device_id)) {
+    return res.status(400).json({ error: "Invalid or missing device_id" });
+  }
+
+  let parsedGroupId = null;
+  if (group_id !== undefined && group_id !== null && group_id !== "") {
+    parsedGroupId = Number.parseInt(group_id, 10);
+    if (!Number.isInteger(parsedGroupId) || parsedGroupId <= 0) {
+      return res.status(400).json({ error: "Invalid group_id" });
+    }
+  }
+
+  const cleanAlias = sanitizeString(alias, 100);
+  const cleanTags = sanitizeString(tags, 255);
 
   try {
-    await db.query(`
+    await db.query(
+      `
       INSERT INTO address_book (device_id, alias, tags, group_id)
       VALUES ($1, $2, $3, $4)
       ON CONFLICT (device_id) DO UPDATE SET
         alias = EXCLUDED.alias,
         tags = EXCLUDED.tags,
         group_id = EXCLUDED.group_id
-    `, [device_id, alias, tags, group_id || null]);
+      `,
+      [device_id.trim(), cleanAlias, cleanTags, parsedGroupId]
+    );
     res.json({ status: "ok" });
   } catch (err) {
-    console.error("Error saving alias:", err);
+    console.error("Error saving alias:", err.message);
     res.status(500).json({ error: "Failed to save alias" });
   }
 };
 
-// Connection Logs - Captura eventos
+// Connection Logs - Registra evento bruto em connection_events e consolida sessão em connection_logs
 exports.logConnection = async (req, res) => {
-  // Log para depuração na VPS - LOGA TUDO, inclusive as chaves!
-  console.log("=".repeat(60));
-  console.log("[LOG] Nova requisição de conexão recebida!");
-  console.log("[LOG] Caminho da requisição:", req.path);
-  console.log("[LOG] Método:", req.method);
-  console.log("[LOG] Body completo (raw):", JSON.stringify(req.body, null, 2));
-  console.log("[LOG] Chaves do body:", Object.keys(req.body));
-  console.log("=".repeat(60));
-  
-  // Captura MUITOS formatos possíveis que o RustDesk pode enviar
-  const body = req.body;
-  
-  // Log detalhado para entender o fluxo
-  console.log("[LOG-DETALHADO] Iniciando análise do body...");
-  
-  // Se tem o campo "peer" (array), usa body.id e peer[0] como os dois IDs
-  let final_from, final_to;
-  if (body.peer && Array.isArray(body.peer) && body.peer.length >= 1) {
-    // INVERTE! O RustDesk está invertendo quem é quem!
-    final_from = body.peer[0];
-    final_to = body.id;
-    console.log("[LOG-DETALHADO] Body tem peer array! final_from =", final_from, "final_to =", final_to);
-  } else {
-    // Tenta encontrar o dispositivo de origem (técnico)
-    final_from = 
-      body.from_device_id || 
-      body.from_id || 
-      body.src_id || 
-      body.source_id || 
-      body.id || 
-      body.from ||
-      body.peer_id ||
-      body.local_id; // Talvez seja esse!
-    
-    // Tenta encontrar o dispositivo de destino (cliente)
-    final_to = 
-      body.to_device_id || 
-      body.to_id || 
-      body.dst_id || 
-      body.target_id || 
-      body.target ||
-      body.to ||
-      body.remote_id ||
-      body.peer_id || // Talvez o peer_id seja o destino?
-      body.id; // Ou o id seja o destino?
-    console.log("[LOG-DETALHADO] Body SEM peer array! final_from =", final_from, "final_to =", final_to);
+  const parsed = connectionEventSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid connection event payload",
+      details: parsed.error.flatten().fieldErrors
+    });
   }
-  
-  // Tenta encontrar a ação
-  let final_action = 
-    body.action || 
-    body.type || 
-    body.event ||
-    (body.connected ? 'start' : null) ||
-    (body.disconnected ? 'end' : null) ||
-    (body.status === 'connected' ? 'start' : null) ||
-    (body.status === 'disconnected' ? 'end' : null);
-  
-  // Se tem peer, assume que é "start"
-  if (body.peer && Array.isArray(body.peer) && body.peer.length >= 1) {
-    final_action = 'start';
-  }
-  
-  // Se ação é "new", assume que é "start"
-  if (final_action === 'new') {
-    final_action = 'start';
-  }
-  
-  // Se não tem ação e tem type=0, assume que é "start"
-  if (!final_action && body.type === 0) {
-    final_action = 'start';
-  }
-  console.log("[LOG-DETALHADO] final_action =", final_action);
-  
-  // Tenta encontrar a duração
-  const final_duration = 
-    body.duration || 
-    body.seconds ||
-    body.time ||
-    0;
 
-  // Captura conn_id e session_id
-  const conn_id = body.conn_id || null;
-  const session_id = body.session_id || null;
-  console.log("[LOG-DETALHADO] conn_id =", conn_id, "session_id =", session_id);
+  const {
+    from_device_id: finalFrom,
+    to_device_id: finalTo,
+    action: finalAction,
+    is_preliminary_new: isPreliminaryNew,
+    conn_id: connId,
+    session_id: sessionId,
+    duration: finalDuration,
+    source
+  } = parsed.data;
 
-  // Log para depuração
-  console.log("[LOG] Log processado:", { 
-    final_from, 
-    final_to, 
-    final_action, 
-    final_duration,
-    conn_id,
-    session_id
-  });
-
-  // Se só tiver um ID, usamos ele como um e o outro como null
-  if (!final_action) {
-    console.log("[LOG] Faltando ação, não salvando log.");
-    return res.json({ status: "ok" }); // Retorna ok para o client não reclamar
-  }
-  
-  // Se ação é "new" e não tem peer, não salva (o request com peer vai salvar como start)
-  if (final_action === 'start' && body.action === 'new' && !body.peer) {
-    console.log("[LOG] Ação 'new' sem peer, não salvando log (esperando request com peer).");
-    return res.json({ status: "ok" }); // Retorna ok para o client não reclamar
-  }
+  const rawSource = source || sanitizeString(req.path, 50) || "unknown";
 
   try {
-    // Primeiro, verifica se já existe um registro para essa conexão (usando conn_id ou session_id)
-    let existingLog = null;
-    if (conn_id) {
-      const resultConn = await db.query(`
-        SELECT * FROM connection_logs 
-        WHERE conn_id = $1
-        ORDER BY id DESC 
+    // 1. Preserva o histórico completo de eventos brutos
+    await db.query(
+      `
+      INSERT INTO connection_events (conn_id, session_id, from_device_id, to_device_id, action, raw_source)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      `,
+      [connId, sessionId, finalFrom, finalTo, finalAction, rawSource]
+    );
+
+    // Eventos preliminares 'new' sem peer ficam apenas em connection_events
+    if (isPreliminaryNew) {
+      return res.json({ status: "ok" });
+    }
+
+    // 2. Localiza sessão ABERTA (action = 'start') correspondente em connection_logs
+    let openSession = null;
+    if (connId) {
+      const resultConn = await db.query(
+        `
+        SELECT id, timestamp FROM connection_logs
+        WHERE conn_id = $1 AND action = 'start'
+        ORDER BY id DESC
         LIMIT 1
-      `, [conn_id]);
+        `,
+        [connId]
+      );
       if (resultConn.rows.length > 0) {
-        existingLog = resultConn.rows[0];
+        openSession = resultConn.rows[0];
       }
     }
-    if (!existingLog && session_id) {
-      const resultSession = await db.query(`
-        SELECT * FROM connection_logs 
-        WHERE session_id = $1
-        ORDER BY id DESC 
+    if (!openSession && sessionId) {
+      const resultSession = await db.query(
+        `
+        SELECT id, timestamp FROM connection_logs
+        WHERE session_id = $1 AND action = 'start'
+        ORDER BY id DESC
         LIMIT 1
-      `, [session_id]);
+        `,
+        [sessionId]
+      );
       if (resultSession.rows.length > 0) {
-        existingLog = resultSession.rows[0];
+        openSession = resultSession.rows[0];
       }
     }
 
-    if (final_action === 'start') {
-      // Se é uma conexão de início e não existe registro, cria um novo
-      if (!existingLog) {
-        await db.query(`
+    if (finalAction === "start") {
+      // Insere nova sessão apenas se não houver sessão aberta com o mesmo conn_id/session_id
+      if (!openSession) {
+        await db.query(
+          `
           INSERT INTO connection_logs (from_device_id, to_device_id, action, conn_id, session_id)
-          VALUES ($1, $2, $3, $4, $5)
-        `, [final_from, final_to, final_action, conn_id, session_id]);
-        console.log("[LOG] Novo log de início de conexão criado com sucesso!");
-      } else {
-        // Se já existe, só atualiza a ação para start (caso tenha sido finalizada e reiniciada)
-        await db.query(`
-          UPDATE connection_logs
-          SET action = $1, duration = null
-          WHERE id = $2
-        `, [final_action, existingLog.id]);
-        console.log("[LOG] Log de conexão reiniciado!");
+          VALUES ($1, $2, 'start', $3, $4)
+          `,
+          [finalFrom, finalTo, connId, sessionId]
+        );
       }
-    } else if (final_action === 'end' || final_action === 'close') {
-      // Se é uma conexão de fim e existe registro, atualiza-o
-      if (existingLog) {
-        // Calcula a duração usando o timestamp do banco e o horário atual
-        const startDate = new Date(existingLog.timestamp);
-        const endDate = new Date();
-        let calculatedDuration = final_duration;
-        if (final_duration <= 0) {
-          calculatedDuration = Math.floor((endDate - startDate) / 1000);
-          if (calculatedDuration < 0) calculatedDuration = 0;
+    } else if (finalAction === "end") {
+      if (openSession) {
+        if (finalDuration !== null && finalDuration !== undefined) {
+          await db.query(
+            `
+            UPDATE connection_logs
+            SET action = 'end', duration = $1
+            WHERE id = $2
+            `,
+            [finalDuration, openSession.id]
+          );
+        } else {
+          await db.query(
+            `
+            UPDATE connection_logs
+            SET action = 'end',
+                duration = GREATEST(0, EXTRACT(EPOCH FROM (NOW() - timestamp))::int)
+            WHERE id = $1
+            `,
+            [openSession.id]
+          );
         }
-        console.log("[LOG] Duração calculada automaticamente:", calculatedDuration, "segundos");
-
-        await db.query(`
-          UPDATE connection_logs
-          SET action = 'end', duration = $1
-          WHERE id = $2
-        `, [calculatedDuration, existingLog.id]);
-        console.log("[LOG] Log de conexão finalizado com sucesso!");
       } else {
-        // Se não existe registro de início, cria um registro de finalização (fallback)
-        await db.query(`
+        await db.query(
+          `
           INSERT INTO connection_logs (from_device_id, to_device_id, action, duration, conn_id, session_id)
           VALUES ($1, $2, 'end', $3, $4, $5)
-        `, [final_from, final_to, final_duration, conn_id, session_id]);
-        console.log("[LOG] Log de finalização criado (sem registro de início)!");
+          `,
+          [finalFrom, finalTo, finalDuration ?? 0, connId, sessionId]
+        );
       }
     }
 
     res.json({ status: "ok" });
   } catch (err) {
-    console.error("[LOG] Erro ao salvar/atualizar log:", err);
+    console.error("Error saving connection log:", err.message);
     res.status(500).json({ error: "Failed to log connection" });
   }
 };
 
-// Relatórios de Conexões - Listar
+// Relatórios de Conexões - Listar com paginação e filtros opcionais
 exports.getReports = async (req, res) => {
   try {
-    console.log("[LOG] getReports: Buscando relatórios...");
-    const result = await db.query(`
-      SELECT cl.*, 
-        f.alias as from_alias, 
-        t.alias as to_alias,
-        sc.name as category_name,
-        fd.username as from_username,
-        fd.hostname as from_hostname,
-        td.username as to_username,
-        td.hostname as to_hostname
+    const {
+      page = "1",
+      limit = "50",
+      startDate,
+      endDate,
+      categoryId,
+      search
+    } = req.query;
+
+    const parsedPage = Number.parseInt(page, 10);
+    const parsedLimit = Number.parseInt(limit, 10);
+
+    if (!Number.isInteger(parsedPage) || parsedPage < 1) {
+      return res.status(400).json({ error: "Invalid page parameter" });
+    }
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+      return res.status(400).json({ error: "Invalid limit parameter" });
+    }
+
+    const safeLimit = Math.min(parsedLimit, 200);
+    const offset = (parsedPage - 1) * safeLimit;
+
+    const whereClauses = [];
+    const params = [];
+
+    if (startDate !== undefined && startDate !== "") {
+      if (typeof startDate !== "string" || (!ISO_DATE_REGEX.test(startDate) && Number.isNaN(Date.parse(startDate)))) {
+        return res.status(400).json({ error: "Invalid startDate parameter" });
+      }
+      params.push(startDate);
+      if (ISO_DATE_REGEX.test(startDate)) {
+        whereClauses.push(`(cl.timestamp AT TIME ZONE 'America/Cuiaba')::date >= $${params.length}::date`);
+      } else {
+        whereClauses.push(`cl.timestamp >= $${params.length}::timestamptz`);
+      }
+    }
+
+    if (endDate !== undefined && endDate !== "") {
+      if (typeof endDate !== "string" || (!ISO_DATE_REGEX.test(endDate) && Number.isNaN(Date.parse(endDate)))) {
+        return res.status(400).json({ error: "Invalid endDate parameter" });
+      }
+      params.push(endDate);
+      if (ISO_DATE_REGEX.test(endDate)) {
+        whereClauses.push(`(cl.timestamp AT TIME ZONE 'America/Cuiaba')::date <= $${params.length}::date`);
+      } else {
+        whereClauses.push(`cl.timestamp <= $${params.length}::timestamptz`);
+      }
+    }
+
+    if (categoryId !== undefined && categoryId !== "") {
+      const parsedCatId = Number.parseInt(categoryId, 10);
+      if (!Number.isInteger(parsedCatId) || parsedCatId <= 0) {
+        return res.status(400).json({ error: "Invalid categoryId parameter" });
+      }
+      params.push(parsedCatId);
+      whereClauses.push(`cl.category_id = $${params.length}`);
+    }
+
+    const cleanSearch = sanitizeString(search, 100);
+    if (cleanSearch) {
+      params.push(`%${cleanSearch}%`);
+      const idx = params.length;
+      whereClauses.push(`(
+        cl.from_device_id ILIKE $${idx}
+        OR cl.to_device_id ILIKE $${idx}
+        OR f.alias ILIKE $${idx}
+        OR t.alias ILIKE $${idx}
+        OR fd.username ILIKE $${idx}
+        OR fd.hostname ILIKE $${idx}
+        OR td.username ILIKE $${idx}
+        OR td.hostname ILIKE $${idx}
+      )`);
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+    const baseFromSql = `
       FROM connection_logs cl
       LEFT JOIN address_book f ON cl.from_device_id = f.device_id
       LEFT JOIN address_book t ON cl.to_device_id = t.device_id
       LEFT JOIN devices fd ON cl.from_device_id = fd.device_id
       LEFT JOIN devices td ON cl.to_device_id = td.device_id
       LEFT JOIN service_categories sc ON cl.category_id = sc.id
+      ${whereSql}
+    `;
+
+    const countResult = await db.query(
+      `SELECT COUNT(*)::int AS total ${baseFromSql}`,
+      params
+    );
+    const totalCount = countResult.rows[0].total;
+
+    const dataParams = [...params, safeLimit, offset];
+    const result = await db.query(
+      `
+      SELECT cl.*,
+        f.alias as from_alias,
+        t.alias as to_alias,
+        sc.name as category_name,
+        fd.username as from_username,
+        fd.hostname as from_hostname,
+        td.username as to_username,
+        td.hostname as to_hostname
+      ${baseFromSql}
       ORDER BY cl.id DESC
-      LIMIT 100
-    `);
-    console.log("[LOG] getReports: Encontrados", result.rows.length, "logs");
-    
-    // Formata o retorno para usar alias, se existir, senão username@hostname, senão o ID RustDesk
-    const formatted = result.rows.map(row => ({
+      LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}
+      `,
+      dataParams
+    );
+
+    const formatted = result.rows.map((row) => ({
       ...row,
-      from_alias: row.from_alias || (row.from_username && row.from_hostname ? `${row.from_username}@${row.from_hostname}` : (row.from_device_id || 'Desconhecido')),
-      to_alias: row.to_alias || (row.to_username && row.to_hostname ? `${row.to_username}@${row.to_hostname}` : (row.to_device_id || 'Desconhecido'))
+      from_alias:
+        row.from_alias ||
+        (row.from_username && row.from_hostname
+          ? `${row.from_username}@${row.from_hostname}`
+          : row.from_device_id || "Desconhecido"),
+      to_alias:
+        row.to_alias ||
+        (row.to_username && row.to_hostname
+          ? `${row.to_username}@${row.to_hostname}`
+          : row.to_device_id || "Desconhecido")
     }));
-    
+
+    res.setHeader("X-Total-Count", String(totalCount));
+    res.setHeader("X-Page", String(parsedPage));
+    res.setHeader("X-Limit", String(safeLimit));
     res.json(formatted);
   } catch (err) {
-    console.error("Error fetching reports:", err);
+    console.error("Error fetching reports:", err.message);
     res.status(500).json({ error: "Failed to fetch reports" });
   }
 };
@@ -364,24 +473,35 @@ exports.getAb = async (req, res) => {
       LEFT JOIN address_book ab ON d.device_id = ab.device_id
       WHERE ab.alias IS NOT NULL
     `);
-    
-    res.json(result.rows.map(item => ({
-      id: item.id,
-      name: item.name,
-      os: item.os,
-      user: item.username,
-      tags: item.tags ? item.tags.split(',') : []
-    })));
+
+    res.json(
+      result.rows.map((item) => ({
+        id: item.id,
+        name: item.name,
+        os: item.os,
+        user: item.username,
+        tags: item.tags ? item.tags.split(",") : []
+      }))
+    );
   } catch (err) {
-    console.error("Error fetching AB for client:", err);
+    console.error("Error fetching AB:", err.message);
     res.status(500).json([]);
   }
 };
 
 exports.updateServerInfo = async (req, res) => {
   try {
-    const { idServer, relayServer, key } = req.body;
-    await db.query(`
+    const { idServer, relayServer, key } = req.body || {};
+    if (
+      typeof idServer !== "string" ||
+      typeof relayServer !== "string" ||
+      typeof key !== "string"
+    ) {
+      return res.status(400).json({ error: "idServer, relayServer and key must be strings" });
+    }
+
+    await db.query(
+      `
       INSERT INTO app_settings (key, value) VALUES
       ('id_server', $1),
       ('relay_server', $2),
@@ -389,25 +509,42 @@ exports.updateServerInfo = async (req, res) => {
       ON CONFLICT (key) DO UPDATE SET
       value = EXCLUDED.value,
       updated_at = CURRENT_TIMESTAMP
-    `, [idServer, relayServer, key]);
+      `,
+      [idServer.trim().slice(0, 255), relayServer.trim().slice(0, 255), key.trim().slice(0, 1024)]
+    );
     res.json({ status: "ok" });
   } catch (err) {
-    console.error("Error updating server info:", err);
+    console.error("Error updating server info:", err.message);
     res.status(500).json({ error: "Failed to update server info" });
   }
 };
 
 exports.updateLogCategory = async (req, res) => {
+  const logId = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(logId) || logId <= 0) {
+    return res.status(400).json({ error: "Invalid log ID" });
+  }
+
+  const { category_id } = req.body || {};
+  let parsedCategoryId = null;
+  if (category_id !== undefined && category_id !== null && category_id !== "") {
+    parsedCategoryId = Number.parseInt(category_id, 10);
+    if (!Number.isInteger(parsedCategoryId) || parsedCategoryId <= 0) {
+      return res.status(400).json({ error: "Invalid category_id" });
+    }
+  }
+
   try {
-    const { id } = req.params;
-    const { category_id } = req.body;
-    await db.query(
+    const result = await db.query(
       "UPDATE connection_logs SET category_id = $1 WHERE id = $2",
-      [category_id || null, id]
+      [parsedCategoryId, logId]
     );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "Connection log not found" });
+    }
     res.json({ status: "ok" });
   } catch (err) {
-    console.error("Error updating log category:", err);
+    console.error("Error updating log category:", err.message);
     res.status(500).json({ error: "Failed to update log category" });
   }
 };
@@ -415,57 +552,179 @@ exports.updateLogCategory = async (req, res) => {
 exports.exportXLS = async (req, res) => {
   try {
     const { month, year } = req.query;
-    const result = await db.query(`
-      SELECT cl.*, 
-        f.alias as from_alias, 
+    const whereClauses = [];
+    const params = [];
+
+    if (month !== undefined && month !== "") {
+      const parsedMonth = Number.parseInt(month, 10);
+      if (!Number.isInteger(parsedMonth) || parsedMonth < 1 || parsedMonth > 12) {
+        return res.status(400).json({ error: "Invalid month (must be 1-12)" });
+      }
+      params.push(parsedMonth);
+      whereClauses.push(
+        `EXTRACT(MONTH FROM (cl.timestamp AT TIME ZONE 'America/Cuiaba')) = $${params.length}`
+      );
+    }
+
+    if (year !== undefined && year !== "") {
+      const parsedYear = Number.parseInt(year, 10);
+      if (!Number.isInteger(parsedYear) || parsedYear < 2020 || parsedYear > 2100) {
+        return res.status(400).json({ error: "Invalid year (must be 2020-2100)" });
+      }
+      params.push(parsedYear);
+      whereClauses.push(
+        `EXTRACT(YEAR FROM (cl.timestamp AT TIME ZONE 'America/Cuiaba')) = $${params.length}`
+      );
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+    const result = await db.query(
+      `
+      SELECT cl.*,
+        f.alias as from_alias,
         t.alias as to_alias,
         sc.name as category_name
       FROM connection_logs cl
       LEFT JOIN address_book f ON cl.from_device_id = f.device_id
       LEFT JOIN address_book t ON cl.to_device_id = t.device_id
       LEFT JOIN service_categories sc ON cl.category_id = sc.id
-      WHERE EXTRACT(MONTH FROM cl.timestamp) = $1 
-        AND EXTRACT(YEAR FROM cl.timestamp) = $2
+      ${whereSql}
       ORDER BY cl.timestamp DESC
-    `, [month, year]);
+      `,
+      params
+    );
 
-    const XLSX = require('xlsx');
-    const data = result.rows.map(row => ({
-      'Data/Hora': new Date(row.timestamp).toLocaleString('pt-BR', { timeZone: 'America/Cuiaba' }),
-      'Origem (Técnico)': row.from_alias || row.from_device_id || 'Desconhecido',
-      'Destino (Cliente)': row.to_alias || row.to_device_id,
-      'Tipo de Serviço': row.category_name || 'Não classificado',
-      'Ação': row.action === 'start' ? 'Iniciada' : 'Finalizada',
-      'Duração (s)': row.duration || '-'
-    }));
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet("Relatório");
 
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Relatório');
+    worksheet.columns = [
+      { header: "Data/Hora", key: "timestamp", width: 22 },
+      { header: "Origem (Técnico)", key: "from", width: 28 },
+      { header: "Destino (Cliente)", key: "to", width: 28 },
+      { header: "Tipo de Serviço", key: "category", width: 24 },
+      { header: "Ação", key: "action", width: 14 },
+      { header: "Duração (s)", key: "duration", width: 14 }
+    ];
 
-    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=relatorio_rustdesk_${month}_${year}.xlsx`);
-    res.send(buffer);
+    for (const row of result.rows) {
+      worksheet.addRow({
+        timestamp: sanitizeExcelCell(
+          new Date(row.timestamp).toLocaleString("pt-BR", {
+            timeZone: "America/Cuiaba"
+          })
+        ),
+        from: sanitizeExcelCell(row.from_alias || row.from_device_id || "Desconhecido"),
+        to: sanitizeExcelCell(row.to_alias || row.to_device_id || "Desconhecido"),
+        category: sanitizeExcelCell(row.category_name || "Não classificado"),
+        action: sanitizeExcelCell(row.action === "start" ? "Iniciada" : "Finalizada"),
+        duration: row.duration ?? "-"
+      });
+    }
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="relatorio-conexoes.xlsx"'
+    );
+
+    await workbook.xlsx.write(res);
+    res.end();
   } catch (err) {
-    console.error("Error exporting XLS:", err);
-    res.status(500).json({ error: "Failed to export XLS" });
+    console.error("Error exporting XLS:", err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Failed to export XLS" });
+    }
   }
 };
 
-exports.sysinfo = (req, res) => {
-  res.json({ status: "ok" });
-};
-
 exports.ingestHbbrLogs = async (req, res) => {
+  const parsed = hbbrIngestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid HBBR ingest payload",
+      details: parsed.error.flatten().fieldErrors
+    });
+  }
+
+  const {
+    request_id: requestId,
+    event,
+    ip = null,
+    port = null,
+    side = null,
+    last_line: lastLine = null,
+    timestamp
+  } = parsed.data;
+  const eventTimestamp = timestamp || new Date();
+
   try {
-    console.log("=".repeat(60));
-    console.log("[LOG] HBBR logs received!");
-    console.log("[LOG] Body completo (raw):", req.body);
-    console.log("=".repeat(60));
+    if (event === "start") {
+      await db.query(
+        `
+        INSERT INTO hbbr_sessions (request_id, started_at, a_ip, a_port, last_line)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (request_id) DO UPDATE SET
+          a_ip = COALESCE(EXCLUDED.a_ip, hbbr_sessions.a_ip),
+          a_port = COALESCE(EXCLUDED.a_port, hbbr_sessions.a_port),
+          last_line = COALESCE(EXCLUDED.last_line, hbbr_sessions.last_line)
+        `,
+        [requestId, eventTimestamp, ip, port, lastLine]
+      );
+    } else if (event === "pair" || event === "paired") {
+      await db.query(
+        `
+        INSERT INTO hbbr_sessions (request_id, started_at, paired_at, b_ip, b_port, last_line)
+        VALUES ($1, $2, $2, $3, $4, $5)
+        ON CONFLICT (request_id) DO UPDATE SET
+          paired_at = COALESCE(hbbr_sessions.paired_at, EXCLUDED.paired_at),
+          b_ip = COALESCE(EXCLUDED.b_ip, hbbr_sessions.b_ip),
+          b_port = COALESCE(EXCLUDED.b_port, hbbr_sessions.b_port),
+          last_line = COALESCE(EXCLUDED.last_line, hbbr_sessions.last_line)
+        `,
+        [requestId, eventTimestamp, ip, port, lastLine]
+      );
+    } else if (event === "a_closed" || side === "a") {
+      await db.query(
+        `
+        INSERT INTO hbbr_sessions (request_id, a_closed_at, last_line)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (request_id) DO UPDATE SET
+          a_closed_at = EXCLUDED.a_closed_at,
+          last_line = COALESCE(EXCLUDED.last_line, hbbr_sessions.last_line)
+        `,
+        [requestId, eventTimestamp, lastLine]
+      );
+    } else if (event === "b_closed" || side === "b") {
+      await db.query(
+        `
+        INSERT INTO hbbr_sessions (request_id, b_closed_at, last_line)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (request_id) DO UPDATE SET
+          b_closed_at = EXCLUDED.b_closed_at,
+          last_line = COALESCE(EXCLUDED.last_line, hbbr_sessions.last_line)
+        `,
+        [requestId, eventTimestamp, lastLine]
+      );
+    } else if (event === "end" || event === "close") {
+      await db.query(
+        `
+        INSERT INTO hbbr_sessions (request_id, ended_at, last_line)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (request_id) DO UPDATE SET
+          ended_at = EXCLUDED.ended_at,
+          last_line = COALESCE(EXCLUDED.last_line, hbbr_sessions.last_line)
+        `,
+        [requestId, eventTimestamp, lastLine]
+      );
+    }
+
     res.json({ status: "ok" });
   } catch (err) {
-    console.error("Error ingesting HBBR logs:", err);
+    console.error("Error ingesting HBBR logs:", err.message);
     res.status(500).json({ error: "Failed to ingest logs" });
   }
 };

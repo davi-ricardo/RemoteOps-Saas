@@ -45,11 +45,11 @@ api/
 
 #### `api/src/index.js`
 Este é o arquivo que inicializa o servidor Express. Ele:
-1. Carrega as variáveis de ambiente
-2. Configura o CORS (para permitir requisições do frontend na porta 8080)
-3. Define as rotas da API (importa os arquivos de rotas da pasta `routes/`)
-4. Inicializa o banco de dados (cria as tabelas se não existirem, usando `TIMESTAMPTZ` para todas as colunas de data/hora)
-5. Inicia o servidor na porta 3000
+1. Valida as variáveis de ambiente obrigatórias (`JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `RUSTDESK_INGEST_SECRET`)
+2. Configura `trust proxy`, `helmet()`, rate limit no login e CORS restrito via `CORS_ORIGIN`
+3. Define `/api/health` e as rotas da API (importa os arquivos de rotas da pasta `routes/`)
+4. Inicializa o banco de dados (cria as tabelas se não existirem, usando `TIMESTAMPTZ`, e garante o admin inicial com hash `bcryptjs` via `ON CONFLICT DO NOTHING`)
+5. Inicia o servidor na porta interna `3000` somente após o banco estar pronto
 
 **Conexões**:
 - Importa `db.js` para conectar ao PostgreSQL
@@ -65,9 +65,10 @@ Arquivo responsável por criar a conexão com o banco de dados PostgreSQL usando
 - Usado por **todos os controladores** da pasta `controllers/` para acessar o banco de dados
 
 #### `api/src/middleware/auth.js`
-Contém 2 middlewares:
-- `authenticate`: Verifica se o token JWT é válido (usando a variável `JWT_SECRET`) e atribui o usuário à requisição
+Contém 3 middlewares:
+- `authenticate`: Exige header `Authorization: Bearer <token>`, verifica o JWT (`JWT_SECRET`) e carrega os campos seguros do usuário (sem `password`)
 - `adminOnly`: Verifica se o usuário tem role `admin`
+- `ingestAuth`: Valida o header `x-ingest-secret` (ou `Bearer`) contra `RUSTDESK_INGEST_SECRET` usando `crypto.timingSafeEqual` para proteger as rotas de ingestão/auditoria do servidor RustDesk
 
 **Conexões**:
 - Usado nas rotas da pasta `routes/` para proteger endpoints que exigem autenticação ou permissão de administrador
@@ -115,8 +116,9 @@ frontend/
 
 #### `frontend/src/services/api.js`
 Configura o Axios para fazer requisições à API:
-- Define a URL base da API (ex: `http://localhost:3000` ou IP da VPS)
-- Adiciona um interceptor que inclui automaticamente o token JWT no header `Authorization` de todas as requisições
+- Usa `import.meta.env.VITE_API_URL || ""` (mesma origem via proxy `/api/` do Nginx/Vite)
+- Adiciona um interceptor de requisição que inclui o token JWT no header `Authorization`
+- Adiciona um interceptor de resposta para encerrar a sessão globalmente ao receber HTTP `401` fora da rota de login
 
 **Conexões**:
 - Usado pelo componente `App.jsx` para fazer requisições à API na pasta `api/`
@@ -153,30 +155,23 @@ Esta é a pasta do volume do Docker para persistir os dados do PostgreSQL 15.
 Arquivo de orquestração Docker que define e gerencia todos os containers do projeto.
 
 ### Serviços Definidos
-1. **`postgres`**: Banco de dados PostgreSQL 15
-   - Usuário: `rustdesk`
-   - Senha: `rustdesk123`
-   - Banco: `rustdesk`
-   - Volume: `./pgdata:/var/lib/postgresql/data`
+1. **`postgres`**: Banco de dados PostgreSQL 16 (`postgres:16-alpine`), isolado na rede interna (sem porta exposta)
+   - Credenciais definidas exclusivamente via `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`)
+   - Volume persistente e `healthcheck` com `pg_isready`
 
-2. **`api`**: Backend Node.js
-   - Builda a partir da pasta `./api`
-   - Porta: 3000
-   - Variáveis de ambiente importantes:
-     - `DATABASE_URL`: URL de conexão com o PostgreSQL
-     - `JWT_SECRET`: Chave secreta para assinar tokens JWT
-     - `ID_SERVER`, `RELAY_SERVER`: IP do servidor RustDesk
-     - `RUSTDESK_KEY`: Chave pública do RustDesk (deve corresponder ao arquivo `id_ed25519.pub` na pasta `data/`)
-     - `ADMIN_EMAIL`, `ADMIN_PASSWORD`: Credenciais do usuário administrador
+2. **`api`**: Backend Node.js (`node:20-alpine`, executando como usuário `node`)
+   - Buildado a partir de `./api` (sem bind mount de código em produção e sem porta `3000` exposta externamente)
+   - Variáveis obrigatórias via `.env` (`DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `RUSTDESK_INGEST_SECRET`, `CORS_ORIGIN`, `RUSTDESK_SERVER_HOST`, `RUSTDESK_PUBLIC_KEY`)
+   - `healthcheck` apontando para `GET /api/health`
 
-3. **`frontend`**: Frontend React
-   - Builda a partir da pasta `./frontend`
-   - Porta: 8080 (servido por Nginx)
-   - Usa o arquivo `nginx.conf` para desativar cache
+3. **`frontend`**: Frontend React servido por Nginx (`nginx:alpine`)
+   - Buildado a partir de `./frontend`, expondo apenas `127.0.0.1:8080:80` (ou NodePort `30080` no K3s) para ficar atrás de proxy reverso HTTPS
+   - Encaminha `/api/` internamente para `http://api:3000` via `nginx.conf`
 
-4. **`hbbs` e `hbbr`**: Servidores RustDesk
-   - Imagem oficial: `rustdesk/rustdesk-server:latest`
-   - Usam `network_mode: host` na VPS para acessar diretamente as portas do host (21115-21119)
+4. **`hbbs` e `hbbr`**: Servidores RustDesk (`rustdesk/rustdesk-server:1.1.14`)
+   - Portas `21115-21119` para comunicação direta P2P/relay com os clientes RustDesk
+
+> Para implantação em **K3s**, utilize os manifests organizados em `deploy/k3s/` (`01-secrets.example.yaml` até `05-frontend.yaml`).
 
 ---
 
@@ -203,11 +198,10 @@ Os arquivos de configuração sensíveis **NÃO ESTÃO NO REPOSITÓRIO GITHUB** 
    cp .env.example .env
    cp docker-compose.yml.example docker-compose.yml
    ```
-3. Abra os arquivos `.env` e `docker-compose.yml` e preencha com seus dados:
-   - **IP_SERVER**: IP/domínio do seu servidor
-   - **RELAY_SERVER**: IP/domínio do seu servidor (igual ao IP_SERVER)
-   - **RUSTDESK_KEY**: Chave pública do RustDesk (conteúdo do arquivo `data/id_ed25519.pub`)
-   - Outras variáveis: senhas, credenciais do usuário administrador, etc.
+3. Abra o arquivo `.env` (ou `deploy/k3s/01-secrets.yaml`) e preencha com seus dados reais:
+   - **RUSTDESK_SERVER_HOST**: IP/domínio do seu servidor
+   - **RUSTDESK_PUBLIC_KEY**: Chave pública do RustDesk (conteúdo do arquivo `id_ed25519.pub`)
+   - **JWT_SECRET** (mín. 32 chars), **RUSTDESK_INGEST_SECRET** (mín. 24 chars), **CORS_ORIGIN**, **POSTGRES_PASSWORD**, **ADMIN_EMAIL** e **ADMIN_PASSWORD** (mín. 10 chars)
 4. Prossiga com a instalação!
 
 ---
@@ -288,24 +282,19 @@ A chave pública é o conteúdo do arquivo `data/id_ed25519.pub`.
   cat /opt/rustdesk-saas/data/id_ed25519.pub
   ```
 
-### Passo 2: Configurar a Chave no `docker-compose.yml`
-Abra o arquivo `docker-compose.yml` e localize a variável `RUSTDESK_KEY` no serviço `api`. Cole o conteúdo da chave pública (do arquivo `id_ed25519.pub`) como valor dessa variável!
+### Passo 2: Configurar a Chave via Variável de Ambiente / Secret
+Localize a variável `RUSTDESK_PUBLIC_KEY` no arquivo `.env` (ou no `Secret` `remoteops-secrets` em `deploy/k3s/01-secrets.yaml`). Cole o conteúdo da chave pública (`id_ed25519.pub`), caso não esteja usando o volume compartilhado `/root` do `hbbs`/`hbbr`:
 
-Exemplo de configuração:
-```yaml
-services:
-  api:
-    # ... outras configurações
-    environment:
-      # ... outras variáveis de ambiente
-      RUSTDESK_KEY: "sua-chave-publica-aqui"
+```env
+RUSTDESK_SERVER_HOST=rustdesk.seudominio.com.br
+RUSTDESK_PUBLIC_KEY=sua-chave-publica-aqui
 ```
 
 ### Passo 3: Configurar o RustDesk Client (nos dispositivos)
 Para que os clientes RustDesk se conectem ao seu servidor, você precisa configurar:
-1. **ID Server**: O IP/domínio do seu servidor (ex: `76.13.174.204`)
-2. **Relay Server**: O IP/domínio do seu servidor (ex: `76.13.174.204`)
-3. **Key**: A chave pública (mesmo valor que você colocou na variável `RUSTDESK_KEY` no `docker-compose.yml`)
+1. **ID Server**: O IP/domínio do seu servidor (ex: `rustdesk.seudominio.com.br`)
+2. **Relay Server**: O IP/domínio do seu servidor (ex: `rustdesk.seudominio.com.br`)
+3. **Key**: A chave pública (`id_ed25519.pub`)
 
 Para configurar o RustDesk Client:
 1. Abra o RustDesk Client
@@ -333,13 +322,13 @@ Para configurar o RustDesk Client:
 # Clone o repositório
 git clone https://github.com/davi-ricardo/rustdesk-saas.git
 cd rustdesk-saas
+cp .env.example .env
 
 # Suba os containers
-docker-compose up -d --build
+docker compose up -d --build
 
-# Acesse o painel
-# Frontend: http://localhost:8080
-# API: http://localhost:3000
+# Acesse o painel via HTTP local (ou atrás de proxy reverso HTTPS)
+# Frontend + proxy /api/: http://127.0.0.1:8080
 ```
 
 ### Produção (VPS)
@@ -349,20 +338,19 @@ docker-compose up -d --build
    ```bash
    git pull origin main
    ```
-4. Redeploy os containers:
+4. Redeploy os containers (ou faça o build e `kubectl apply -f deploy/k3s/` no K3s):
    ```bash
-   docker-compose up -d --build
+   docker compose up -d --build
    ```
-5. Certifique-se de que as portas estão abertas no firewall:
-   - 8080 (TCP): Frontend
-   - 3000 (TCP): API
+5. Certifique-se de que apenas as portas necessárias estão abertas no firewall:
+   - 443 (TCP): Proxy reverso HTTPS apontando para o frontend (`8080` no Compose ou `30080` no K3s)
    - 21115-21119 (TCP/UDP): RustDesk nativo
 
 ---
 
-## 10. Credenciais Padrão
-- **E-mail/Username**: `administrador`
-- **Senha**: `tipref#2026` (ou a que você configurou no `docker-compose.yml` na variável `ADMIN_PASSWORD`)
+## 10. Credenciais Iniciais
+- **E-mail/Username**: Valor definido em `ADMIN_EMAIL` (padrão inicial de username: `administrador`)
+- **Senha**: Valor definido em `ADMIN_PASSWORD` no `.env` / `Secret` (criado somente na primeira inicialização)
 
 ---
 

@@ -55,11 +55,11 @@ O painel é uma ferramenta completa de gestão de suporte e infraestrutura. Abai
 
 | Camada | Tecnologias |
 |--------|--------------|
-| Frontend | React, Axios, Vite |
-| Backend | Node.js, Express, JWT, xlsx |
-| Banco de Dados | PostgreSQL 15 |
-| Infraestrutura | Docker, Docker Compose |
-| Servidor RustDesk | HBBS/HBBR (imagem oficial) |
+| Frontend | React, Axios, Vite, Nginx |
+| Backend | Node.js, Express, JWT, bcryptjs, Helmet, ExcelJS |
+| Banco de Dados | PostgreSQL 16 |
+| Infraestrutura | Docker, Docker Compose, K3s |
+| Servidor RustDesk | HBBS/HBBR (`rustdesk/rustdesk-server:1.1.14`) |
 
 ## 📋 Pré-requisitos
 
@@ -77,68 +77,62 @@ Antes de começar, você precisará ter instalado:
    cd rustdesk-saas
    ```
 
-2. **Ajuste o `docker-compose.yml` (opcional):**
-   Configure IP da VPS, chave pública e credenciais admin.
+2. **Configure o arquivo `.env`:**
+   ```bash
+   cp .env.example .env
+   ```
+   Preencha todas as variáveis obrigatórias (`POSTGRES_PASSWORD`, `JWT_SECRET`, `RUSTDESK_INGEST_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ORIGIN`, `RUSTDESK_SERVER_HOST`).
 
 3. **Suba os containers:**
    ```bash
-   docker-compose up -d --build
+   docker compose up -d --build
    ```
 
-### ☁️ Produção (VPS)
-Projeto otimizado para implantação em VPS (ex: Ubuntu 22.04).
+### ☁️ Produção (VPS / Docker Compose ou K3s)
+Projeto preparado para implantação atrás de proxy reverso HTTPS (Nginx/Traefik/Caddy).
 
-1. **Acesse sua VPS via SSH:**
-   ```bash
-   ssh root@seu-ip-vps
-   ```
-
-2. **Instale as dependências (se necessário):**
-   ```bash
-   apt update && apt install -y git docker docker-compose
-   ```
-
-3. **Clone o projeto na VPS:**
-   ```bash
-   cd /opt
-   git clone https://github.com/davi-ricardo/rustdesk-saas.git
-   cd rustdesk-saas
-   ```
-
-4. **Configuração de Firewall:**
-   Libere as portas essenciais:
-   - **8080 (TCP)**: Painel Web (Frontend)
-   - **3000 (TCP)**: API e Sincronização de Clients
-   - **21115-21119 (TCP/UDP)**: Protocolos nativos do RustDesk
+1. **Configuração de Firewall (somente portas necessárias):**
+   - **443 (TCP)**: Painel Web + proxy `/api/` via HTTPS (apontando para `127.0.0.1:8080` no Compose ou `127.0.0.1:30080` no K3s)
+   - **21115-21119 (TCP/UDP)**: Protocolos nativos do RustDesk (HBBS/HBBR)
+   - As portas do **PostgreSQL (`5432`)** e da **API (`3000`)** permanecem internas e não devem ser expostas na internet.
 
    *Comando rápido (UFW):*
    ```bash
-   ufw allow 8080,3000,21115:21119/tcp && ufw allow 21116/udp
+   ufw allow 443/tcp && ufw allow 21115:21119/tcp && ufw allow 21116/udp
    ```
 
-5. **Deploy:**
+2. **Deploy com Docker Compose:**
    ```bash
-   docker-compose up -d --build
+   cp .env.example .env
+   # Edite o .env com segredos fortes e seu domínio
+   docker compose up -d --build
+   ```
+
+3. **Deploy com K3s (`deploy/k3s/`):**
+   ```bash
+   cp deploy/k3s/01-secrets.example.yaml deploy/k3s/01-secrets.yaml
+   # Edite deploy/k3s/01-secrets.yaml com segredos reais
+   kubectl apply -f deploy/k3s/
    ```
 
 ## 🔐 Segurança e Acesso
 
-Personalize as credenciais no `docker-compose.yml` (seção `environment` da `api`):
+Configure as variáveis obrigatórias no `.env` (Compose) ou no `Secret` `remoteops-secrets` (K3s):
 
-- `ADMIN_EMAIL`: Nome de usuário ou e-mail do admin (ex: `administrador`)
-- `ADMIN_PASSWORD`: Senha segura do admin
-
-> **Nota**: O sistema aceita login tanto por e-mail quanto por nome de usuário. Ao alterar esses valores e reiniciar o container, as credenciais são sincronizadas automaticamente com o banco.
+- `JWT_SECRET`: Segredo para assinatura de tokens JWT (mínimo 32 caracteres)
+- `RUSTDESK_INGEST_SECRET`: Segredo compartilhado (`x-ingest-secret`) para rotas de ingestão/auditoria (mínimo 24 caracteres)
+- `ADMIN_EMAIL`: E-mail do administrador inicial criado na primeira inicialização
+- `ADMIN_PASSWORD`: Senha forte do administrador inicial (mínimo 10 caracteres; sincronizada apenas na criação inicial com `ON CONFLICT DO NOTHING`)
+- `CORS_ORIGIN`: Origem(ns) permitidas separadas por vírgula (ex.: `https://rustdesk.seudominio.com.br`)
 
 ## 🖥️ Como Acessar
 
-Após o build, acesse:
-- **Painel Administrativo**: [http://localhost:8080](http://localhost:8080) (ou IP da VPS)
-- **API Backend**: [http://localhost:3000](http://localhost:3000)
+Após o deploy e configuração do proxy reverso HTTPS:
+- **Painel Administrativo**: `https://seu-dominio` (servido internamente na porta `8080` no Compose ou NodePort `30080` no K3s, com proxy `/api/` interno para `http://api:3000`)
 
-### Credenciais Padrão:
-- **Usuário/E-mail**: `administrador`
-- **Senha**: `tipref#2026` (ou a que você configurou)
+### Credenciais Iniciais:
+- **Usuário/E-mail**: Valor definido em `ADMIN_EMAIL` (ou `administrador`)
+- **Senha**: Valor definido em `ADMIN_PASSWORD` no `.env` / `Secret`
 
 ## 🔌 Configurando o RustDesk Client
 
@@ -146,10 +140,10 @@ Para que os dispositivos apareçam no painel:
 1. Abra o RustDesk Client
 2. Vá em **Configurações > Rede**
 3. Preencha:
-   - **ID Server**: IP do seu servidor
-   - **Relay Server**: IP do seu servidor
-   - **Key**: Chave pública (disponível no painel)
-   - **API Server**: `http://SEU-IP:3000`
+   - **ID Server**: Domínio/IP do seu servidor (`RUSTDESK_SERVER_HOST`)
+   - **Relay Server**: Domínio/IP do seu servidor (`RUSTDESK_SERVER_HOST`)
+   - **Key**: Chave pública (disponível no painel para usuários autenticados)
+   - **API Server**: `https://seu-dominio` (o tráfego `/api/*` é roteado via proxy reverso para a API interna)
 
 ## 📂 Estrutura do Projeto
 

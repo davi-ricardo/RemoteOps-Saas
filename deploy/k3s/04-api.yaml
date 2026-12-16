@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app: remoteops-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: remoteops-api
+  template:
+    metadata:
+      labels:
+        app: remoteops-api
+    spec:
+      containers:
+        - name: api
+          image: rustdesk-saas-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            - name: PORT
+              value: "3000"
+            - name: TZ
+              value: "America/Cuiaba"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: DATABASE_URL
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: JWT_SECRET
+            - name: ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: ADMIN_EMAIL
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: ADMIN_PASSWORD
+            - name: RUSTDESK_INGEST_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: RUSTDESK_INGEST_SECRET
+            - name: CORS_ORIGIN
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: CORS_ORIGIN
+            - name: RUSTDESK_SERVER_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: RUSTDESK_SERVER_HOST
+            - name: RUSTDESK_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: RUSTDESK_PUBLIC_KEY
+                  optional: true
+          volumeMounts:
+            - name: rustdesk-data
+              mountPath: /root
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 25
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: rustdesk-data
+          persistentVolumeClaim:
+            claimName: rustdesk-server-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  type: ClusterIP
+  selector:
+    app: remoteops-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000

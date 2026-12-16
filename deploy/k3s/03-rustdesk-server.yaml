@@ -1,0 +1,124 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rustdesk-server-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hbbs
+  labels:
+    app: rustdesk-hbbs
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: rustdesk-hbbs
+  template:
+    metadata:
+      labels:
+        app: rustdesk-hbbs
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: hbbs
+          image: rustdesk/rustdesk-server:1.1.14
+          args:
+            - hbbs
+            - -r
+            - $(RUSTDESK_SERVER_HOST):21117
+          env:
+            - name: ALWAYS_USE_RELAY
+              value: "Y"
+            - name: RUSTDESK_SERVER_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: remoteops-secrets
+                  key: RUSTDESK_SERVER_HOST
+          ports:
+            - containerPort: 21115
+              protocol: TCP
+              name: nat-test
+            - containerPort: 21116
+              protocol: TCP
+              name: id-tcp
+            - containerPort: 21116
+              protocol: UDP
+              name: id-udp
+            - containerPort: 21118
+              protocol: TCP
+              name: ws-id
+          volumeMounts:
+            - name: rustdesk-data
+              mountPath: /root
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+      volumes:
+        - name: rustdesk-data
+          persistentVolumeClaim:
+            claimName: rustdesk-server-data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hbbr
+  labels:
+    app: rustdesk-hbbr
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: rustdesk-hbbr
+  template:
+    metadata:
+      labels:
+        app: rustdesk-hbbr
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: hbbr
+          image: rustdesk/rustdesk-server:1.1.14
+          args:
+            - hbbr
+          ports:
+            - containerPort: 21117
+              protocol: TCP
+              name: relay-tcp
+            - containerPort: 21119
+              protocol: TCP
+              name: ws-relay
+          volumeMounts:
+            - name: rustdesk-data
+              mountPath: /root
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+        # Nota: Caso utilize um sidecar/coletor de logs enviando para
+        # http://api.default.svc.cluster.local:3000/api/ingest/hbbr,
+        # injete RUSTDESK_INGEST_SECRET do Secret remoteops-secrets e envie no header x-ingest-secret.
+      volumes:
+        - name: rustdesk-data
+          persistentVolumeClaim:
+            claimName: rustdesk-server-data

@@ -1,8 +1,8 @@
 services:
   hbbs:
-    image: rustdesk/rustdesk-server:latest
+    image: rustdesk/rustdesk-server:1.1.14
     restart: unless-stopped
-    command: hbbs -r hbbr:21117
+    command: hbbs -r ${RUSTDESK_SERVER_HOST:?RUSTDESK_SERVER_HOST must be set}:21117
     environment:
       ALWAYS_USE_RELAY: "Y"
     volumes:
@@ -14,7 +14,7 @@ services:
       - "21118:21118"
 
   hbbr:
-    image: rustdesk/rustdesk-server:latest
+    image: rustdesk/rustdesk-server:1.1.14
     restart: unless-stopped
     command: hbbr
     volumes:
@@ -24,43 +24,56 @@ services:
       - "21119:21119"
 
   postgres:
-    image: postgres:15
-    restart: always
+    image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: rustdesk
-      POSTGRES_PASSWORD: rustdesk123
-      POSTGRES_DB: rustdesk
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set}
       TZ: "America/Cuiaba"
       PGTZ: "America/Cuiaba"
     volumes:
-      - ./pgdata:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   api:
     build: ./api
+    restart: unless-stopped
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     environment:
-      DATABASE_URL: postgres://rustdesk:rustdesk123@postgres:5432/rustdesk
-      JWT_SECRET: ${JWT_SECRET}
-      ID_SERVER: "seu-ip-aqui"
-      RELAY_SERVER: "seu-ip-aqui"
-      RUSTDESK_KEY: "sua-chave-publica-aqui"
-      ADMIN_EMAIL: "administrador"
-      ADMIN_PASSWORD: "tipref#2026"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?ADMIN_EMAIL must be set}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}
+      RUSTDESK_INGEST_SECRET: ${RUSTDESK_INGEST_SECRET:?RUSTDESK_INGEST_SECRET must be set}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      RUSTDESK_SERVER_HOST: ${RUSTDESK_SERVER_HOST:-}
+      RUSTDESK_PUBLIC_KEY: ${RUSTDESK_PUBLIC_KEY:-}
       TZ: "America/Cuiaba"
-    ports:
-      - "3000:3000"
     volumes:
-      - ./api:/app
-      - /app/node_modules
-      - rustdesk_server_data:/root:ro  # Use o mesmo volume que o hbbs/hbbr!
+      - rustdesk_server_data:/root:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   frontend:
     build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
 
 volumes:
   rustdesk_server_data:
+  pgdata:

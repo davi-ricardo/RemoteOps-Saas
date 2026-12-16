@@ -1,6 +1,32 @@
 require("dotenv").config();
+
+const REQUIRED_ENV = [
+  { name: "JWT_SECRET", minLength: 32 },
+  { name: "ADMIN_EMAIL", minLength: 1 },
+  { name: "ADMIN_PASSWORD", minLength: 10 },
+  { name: "RUSTDESK_INGEST_SECRET", minLength: 24 }
+];
+
+for (const { name, minLength } of REQUIRED_ENV) {
+  const value = process.env[name];
+  if (typeof value !== "string" || value.trim().length < minLength) {
+    console.error(
+      `[FATAL] ${name} must be defined and at least ${minLength} character(s) long.`
+    );
+    process.exit(1);
+  }
+}
+
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
+const bcrypt = require("bcryptjs");
+const db = require("./db");
+const { startMaintenance } = require("./services/maintenance");
 const authRoutes = require("./routes/auth");
 const rustdeskRoutes = require("./routes/rustdesk");
 const userRoutes = require("./routes/users");
@@ -11,9 +37,17 @@ const userPreferencesRoutes = require("./routes/userPreferences");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+app.set("trust proxy", 1);
+app.use(helmet());
+
+const parsedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean)
+  : [];
+const corsOrigin = parsedOrigins.length > 0 ? parsedOrigins : false;
+
 // Configuração detalhada do CORS
 app.use(cors({
-  origin: "*", // Em produção você pode restringir ao IP/Domínio do seu frontend
+  origin: corsOrigin,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"]
 }));
@@ -21,28 +55,79 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(express.text({ type: ["text/*", "application/octet-stream"] }));
 
+const SENSITIVE_KEYS = new Set([
+  "password",
+  "currentpassword",
+  "newpassword",
+  "token",
+  "secret",
+  "key",
+  "jwt"
+]);
+
+function redactSensitive(value) {
+  if (Array.isArray(value)) {
+    return value.map(redactSensitive);
+  }
+  if (value && typeof value === "object") {
+    const redacted = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (SENSITIVE_KEYS.has(k.toLowerCase())) {
+        redacted[k] = "[REDACTED]";
+      } else {
+        redacted[k] = redactSensitive(v);
+      }
+    }
+    return redacted;
+  }
+  return value;
+}
+
 // Middleware de logging DEPOIS de processar o body!
 if (process.env.LOG_REQUESTS === "1") {
   app.use((req, res, next) => {
     const ct = req.headers["content-type"] || "";
     const cl = req.headers["content-length"] || "";
     console.log(`[REQ] ${req.method} ${req.path} ct=${ct} len=${cl}`);
-    
-    // Para requisições POST, loga o corpo da requisição DEPOIS que foi processado!
+
+    // Para requisições POST, loga o corpo da requisição DEPOIS que foi processado (com campos sensíveis redatados)
     if (req.method === "POST") {
-      // Se o body existe, loga ele AGORA!
-      if (req.body && Object.keys(req.body).length > 0) {
-        console.log(`[REQ-BODY] ${req.method} ${req.path} body=${JSON.stringify(req.body)}`);
-      } else if (typeof req.body === 'string' && req.body.length > 0) {
-        console.log(`[REQ-BODY] ${req.method} ${req.path} body=${req.body}`);
+      if (req.body && typeof req.body === "object" && Object.keys(req.body).length > 0) {
+        console.log(`[REQ-BODY] ${req.method} ${req.path} body=${JSON.stringify(redactSensitive(req.body))}`);
+      } else if (typeof req.body === "string" && req.body.length > 0) {
+        try {
+          const parsed = JSON.parse(req.body);
+          console.log(`[REQ-BODY] ${req.method} ${req.path} body=${JSON.stringify(redactSensitive(parsed))}`);
+        } catch {
+          console.log(`[REQ-BODY] ${req.method} ${req.path} body=${req.body}`);
+        }
       }
     }
-    
+
     next();
   });
 }
 
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many login attempts, please try again later." }
+});
+
+// Healthcheck endpoint
+app.get("/api/health", async (req, res) => {
+  try {
+    await db.query("SELECT 1");
+    return res.status(200).json({ status: "ok", db: "connected" });
+  } catch (err) {
+    return res.status(503).json({ status: "error", db: "disconnected" });
+  }
+});
+
 // Routes (ordem importante: rotas específicas antes da rota coringa do RustDesk!)
+app.use("/api/auth/login", loginLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/user-preferences", userPreferencesRoutes);
@@ -54,16 +139,15 @@ app.use("/api", rustdeskRoutes);
 app.get("/api/app-info", (req, res) => {
   res.json({
     name: "RemoteOps SaaS",
-    version: "0.8.1",
+    version: "1.0.0",
     frontend: "React + Vite",
     backend: "Node.js + Express",
     database: "PostgreSQL",
-    lastUpdated: "2026-06-02"
+    lastUpdated: "2026-12-16"
   });
 });
 
 // Database initialization
-const db = require("./db");
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -140,22 +224,17 @@ const initDb = async () => {
         );
       `);
 
-      // Cria ou atualiza o administrador baseado nas variáveis de ambiente
-      const adminEmail = process.env.ADMIN_EMAIL || 'admin@test.com';
-      const adminPassword = process.env.ADMIN_PASSWORD || '123';
-      
-      // Forçar a criação/atualização do administrador sem depender de busca por email
-      // Isso garante que se você mudar o email no docker-compose, o sistema se ajuste
+      // Cria o administrador inicial baseado nas variáveis de ambiente (sem sobrescrever se já existir)
+      const adminEmail = ADMIN_EMAIL.trim();
+      const adminPasswordHash = await bcrypt.hash(ADMIN_PASSWORD, 12);
+
       await db.query(`
         INSERT INTO users (username, email, password, role) 
         VALUES ('administrador', $1, $2, 'admin')
-        ON CONFLICT (username) DO UPDATE SET
-          email = EXCLUDED.email,
-          password = EXCLUDED.password,
-          role = 'admin'
-      `, [adminEmail, adminPassword]);
+        ON CONFLICT (username) DO NOTHING
+      `, [adminEmail, adminPasswordHash]);
       
-      console.log(`Admin user 'administrador' synchronized (${adminEmail})`);
+      console.log(`Admin user 'administrador' ensured (${adminEmail})`);
 
       // Cria tabela de dispositivos (devices)
       await db.query(`
@@ -237,6 +316,23 @@ const initDb = async () => {
         console.log("Migração conn_id/session_id já aplicada ou erro:", e.message);
       }
 
+      // Cria tabela de eventos brutos de conexão (connection_events)
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS connection_events (
+          id SERIAL PRIMARY KEY,
+          conn_id TEXT,
+          session_id TEXT,
+          from_device_id VARCHAR(50),
+          to_device_id VARCHAR(50),
+          action VARCHAR(20) NOT NULL,
+          raw_source VARCHAR(50),
+          created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      await db.query("CREATE INDEX IF NOT EXISTS idx_connection_events_conn_id ON connection_events (conn_id)");
+      await db.query("CREATE INDEX IF NOT EXISTS idx_connection_events_session_id ON connection_events (session_id)");
+      await db.query("CREATE INDEX IF NOT EXISTS idx_connection_events_created_at ON connection_events (created_at)");
+
       console.log("Database tables ensured");
       return;
     } catch (err) {
@@ -247,16 +343,31 @@ const initDb = async () => {
         await sleep(3000);
       } else {
         console.error("Max retries reached. Could not initialize database.");
+        process.exit(1);
       }
     }
   }
 };
-initDb();
 
 app.get("/", (req, res) => {
   res.json({ message: "RustDesk SaaS API is running" });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
+const startServer = async () => {
+  try {
+    await initDb();
+    app.listen(PORT, () => {
+      console.log(`Server is running on port ${PORT}`);
+      startMaintenance();
+    });
+  } catch (err) {
+    console.error("[FATAL] Could not start server:", err.message);
+    process.exit(1);
+  }
+};
+
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { app, initDb, startServer };

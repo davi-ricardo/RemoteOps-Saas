@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState } from "react";
+import { Monitor, Database, ShieldCheck, BarChart3, Link2 } from "lucide-react";
 
 const LoginPage = ({ onLogin }) => {
   const [email, setEmail] = useState('');
@@ -29,15 +30,15 @@ const LoginPage = ({ onLogin }) => {
           
           <div className="space-y-6">
             {[
-              { icon: '🖥️', text: 'Gestão de dispositivos em tempo real' },
-              { icon: '📊', text: 'Inventário centralizado e organizado' },
-              { icon: '🔐', text: 'Controle de acesso seguro por funções' },
-              { icon: '📈', text: 'Relatórios de atendimento detalhados' },
-              { icon: '🔗', text: 'Integração nativa com RustDesk' }
+              { Icon: Monitor, text: "Gestão de dispositivos em tempo real" },
+              { Icon: Database, text: "Inventário centralizado e organizado" },
+              { Icon: ShieldCheck, text: "Controle de acesso seguro por funções" },
+              { Icon: BarChart3, text: "Relatórios de atendimento detalhados" },
+              { Icon: Link2, text: "Integração nativa com RustDesk" }
             ].map((item, index) => (
               <div key={index} className="flex items-center gap-4">
-                <div className="w-10 h-10 rounded-lg bg-primary/20 flex items-center justify-center text-xl">
-                  {item.icon}
+                <div className="w-10 h-10 rounded-lg bg-primary/20 text-primary flex items-center justify-center">
+                  <item.Icon className="w-5 h-5" />
                 </div>
                 <span className="text-text-secondary">{item.text}</span>
               </div>

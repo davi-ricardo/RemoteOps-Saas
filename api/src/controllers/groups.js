@@ -1,7 +1,11 @@
 const db = require("../db");
 
+const parsePositiveId = (rawId) => {
+  const parsed = Number.parseInt(rawId, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 exports.listGroups = async (req, res) => {
-  console.log("[LOG] listGroups endpoint called");
   try {
     const result = await db.query(`
       SELECT g.*, COUNT(ab.id) as device_count 
@@ -10,50 +14,93 @@ exports.listGroups = async (req, res) => {
       GROUP BY g.id 
       ORDER BY g.name ASC
     `);
-    console.log("[LOG] listGroups found", result.rows.length, "groups");
     res.json(result.rows);
   } catch (err) {
-    console.error("[LOG] listGroups error:", err);
+    console.error("listGroups error:", err.message);
     res.status(500).json({ error: "Failed to list groups" });
   }
 };
 
 exports.createGroup = async (req, res) => {
-  const { name, description } = req.body;
+  const { name, description } = req.body || {};
+
+  if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
+    return res.status(400).json({ error: "Group name must be between 1 and 100 characters" });
+  }
+
+  if (description !== undefined && description !== null && typeof description !== "string") {
+    return res.status(400).json({ error: "Description must be a string" });
+  }
+
+  const cleanDescription =
+    typeof description === "string" && description.trim() ? description.trim() : null;
+
   try {
     const result = await db.query(
       "INSERT INTO groups (name, description) VALUES ($1, $2) RETURNING *",
-      [name, description]
+      [name.trim(), cleanDescription]
     );
-    res.json(result.rows[0]);
+    res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error(err);
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "Group name already exists" });
+    }
+    console.error("createGroup error:", err.message);
     res.status(500).json({ error: "Failed to create group" });
   }
 };
 
 exports.updateGroup = async (req, res) => {
-  const { id } = req.params;
-  const { name, description } = req.body;
+  const id = parsePositiveId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: "Invalid group ID" });
+  }
+
+  const { name, description } = req.body || {};
+
+  if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
+    return res.status(400).json({ error: "Group name must be between 1 and 100 characters" });
+  }
+
+  if (description !== undefined && description !== null && typeof description !== "string") {
+    return res.status(400).json({ error: "Description must be a string" });
+  }
+
+  const cleanDescription =
+    typeof description === "string" && description.trim() ? description.trim() : null;
+
   try {
     const result = await db.query(
       "UPDATE groups SET name = $1, description = $2 WHERE id = $3 RETURNING *",
-      [name, description, id]
+      [name.trim(), cleanDescription, id]
     );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: "Group not found" });
+    }
     res.json(result.rows[0]);
   } catch (err) {
-    console.error(err);
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "Group name already exists" });
+    }
+    console.error("updateGroup error:", err.message);
     res.status(500).json({ error: "Failed to update group" });
   }
 };
 
 exports.deleteGroup = async (req, res) => {
-  const { id } = req.params;
+  const id = parsePositiveId(req.params.id);
+  if (!id) {
+    return res.status(400).json({ error: "Invalid group ID" });
+  }
+
   try {
-    await db.query("DELETE FROM groups WHERE id = $1", [id]);
+    const result = await db.query("DELETE FROM groups WHERE id = $1", [id]);
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "Group not found" });
+    }
     res.json({ status: "ok" });
   } catch (err) {
-    console.error(err);
+    console.error("deleteGroup error:", err.message);
     res.status(500).json({ error: "Failed to delete group" });
   }
 };

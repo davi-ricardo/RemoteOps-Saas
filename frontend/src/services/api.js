@@ -1,25 +1,36 @@
 // Arquivo de configuração do cliente HTTP Axios
 import axios from "axios";
 
-// Cria uma instância do Axios com a URL base da API
-// Se estiver rodando em localhost (desenvolvimento), usa localhost:3000
-// Se estiver rodando em produção (VPS), usa o hostname da página com a porta 3000
+// Usa mesma origem (via proxy /api do Nginx/Vite) ou VITE_API_URL se explicitamente definida
 const api = axios.create({
-  baseURL: window.location.hostname === 'localhost' 
-    ? "http://localhost:3000" 
-    : `http://${window.location.hostname}:3000`
+  baseURL: import.meta.env.VITE_API_URL || ""
 });
 
 // Interceptor de requisição: adiciona o token JWT automaticamente no header Authorization
-// Isso evita ter que enviar o token manualmente em cada requisição
-api.interceptors.request.use(config => {
-  // Busca o token armazenado no localStorage
+api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");
-  // Se o token existir, adiciona no header Authorization no formato "Bearer <token>"
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
+
+// Interceptor de resposta: encerra sessão globalmente em caso de 401 fora do login
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error.response?.status;
+    const requestUrl = error.config?.url || "";
+    const isLoginRequest = requestUrl.includes("/api/auth/login");
+
+    if (status === 401 && !isLoginRequest) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("currentUser");
+      window.dispatchEvent(new Event("auth:unauthorized"));
+    }
+
+    return Promise.reject(error);
+  }
+);
 
 export default api;

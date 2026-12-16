@@ -1,6 +1,6 @@
 import { usePreferences } from '../contexts/PreferencesContext';
 
-const ServiceCategoriesTable = ({ serviceCategories, onEditCategory, onDeleteCategory }) => {
+const ServiceCategoriesTable = ({ serviceCategories, canManage = true, onEditCategory, onDeleteCategory }) => {
   const { preferences } = usePreferences();
 
   // Verifica se o tema atual é claro
@@ -31,9 +31,11 @@ const ServiceCategoriesTable = ({ serviceCategories, onEditCategory, onDeleteCat
               <th className="px-6 py-4 text-left text-xs font-medium text-text-secondary uppercase tracking-wider">
                 Descrição
               </th>
-              <th className="px-6 py-4 text-left text-xs font-medium text-text-secondary uppercase tracking-wider">
-                Ações
-              </th>
+              {canManage && (
+                <th className="px-6 py-4 text-left text-xs font-medium text-text-secondary uppercase tracking-wider">
+                  Ações
+                </th>
+              )}
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -45,22 +47,28 @@ const ServiceCategoriesTable = ({ serviceCategories, onEditCategory, onDeleteCat
                 <td className="px-6 py-4">
                   <span className="text-sm text-text-secondary">{category.description || '-'}</span>
                 </td>
-                <td className="px-6 py-4">
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => onEditCategory(category)}
-                      className="px-3 py-1.5 text-sm text-text-secondary hover:bg-surface rounded-lg transition-all border border-border"
-                    >
-                      Editar
-                    </button>
-                    <button
-                      onClick={() => onDeleteCategory(category.id)}
-                      className="px-3 py-1.5 text-sm text-danger hover:bg-danger/10 rounded-lg transition-all border border-border"
-                    >
-                      Excluir
-                    </button>
-                  </div>
-                </td>
+                {canManage && (
+                  <td className="px-6 py-4">
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onEditCategory(category)}
+                        aria-label={`Editar tipo de serviço ${category.name}`}
+                        className="px-3 py-1.5 text-sm text-text-secondary hover:bg-surface rounded-lg transition-all border border-border"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCategory(category)}
+                        aria-label={`Excluir tipo de serviço ${category.name}`}
+                        className="px-3 py-1.5 text-sm text-danger hover:bg-danger/10 rounded-lg transition-all border border-border"
+                      >
+                        Excluir
+                      </button>
+                    </div>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

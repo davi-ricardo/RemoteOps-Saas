@@ -1,45 +1,40 @@
 const express = require("express");
 const router = express.Router();
 const rustdeskController = require("../controllers/rustdesk");
-const { authenticate, adminOnly } = require("../middleware/auth");
+const { authenticate, adminOnly, ingestAuth } = require("../middleware/auth");
 
-const authMiddleware = (req, res, next) => {
-  next();
-};
-
-router.get("/server-info", authMiddleware, rustdeskController.getServerInfo);
+// Rotas do painel web (autenticadas)
+router.get("/server-info", authenticate, rustdeskController.getServerInfo);
 router.put("/server-info", authenticate, adminOnly, rustdeskController.updateServerInfo);
-router.get("/today-connections", authMiddleware, rustdeskController.getTodayConnections);
-router.get("/devices", authMiddleware, rustdeskController.getDevices);
-router.post("/alias", authMiddleware, rustdeskController.saveAlias);
-router.get("/reports", authMiddleware, rustdeskController.getReports);
-router.put("/reports/:id/category", authMiddleware, rustdeskController.updateLogCategory);
-router.get("/reports/export/xls", authMiddleware, rustdeskController.exportXLS);
-router.post("/ingest/hbbr", rustdeskController.ingestHbbrLogs);
+router.get("/today-connections", authenticate, rustdeskController.getTodayConnections);
+router.get("/devices", authenticate, rustdeskController.getDevices);
+router.post("/alias", authenticate, rustdeskController.saveAlias);
+router.get("/ab", authenticate, rustdeskController.getAb);
+router.get("/reports", authenticate, rustdeskController.getReports);
+router.put("/reports/:id/category", authenticate, rustdeskController.updateLogCategory);
+router.get("/reports/export/xls", authenticate, rustdeskController.exportXLS);
 
-// Endpoints de compatibilidade com o RustDesk Client
-router.get("/ab", rustdeskController.getAb); // Livro de endereços para o app
-router.post("/login", rustdeskController.clientLogin);
+// Rotas de ingestão/auditoria do servidor/coletor RustDesk (autenticadas via segredo compartilhado)
+router.post("/ingest/hbbr", ingestAuth, rustdeskController.ingestHbbrLogs);
+router.post("/audit/conn", ingestAuth, rustdeskController.logConnection);
+router.post("/audit/log", ingestAuth, rustdeskController.logConnection);
+router.post("/audit", ingestAuth, rustdeskController.logConnection);
+router.post("/log", ingestAuth, rustdeskController.logConnection);
+router.post("/connection", ingestAuth, rustdeskController.logConnection);
+router.post("/connection/log", ingestAuth, rustdeskController.logConnection);
+router.post("/connect", ingestAuth, rustdeskController.logConnection);
+router.post("/conn", ingestAuth, rustdeskController.logConnection);
+router.post("/conn/log", ingestAuth, rustdeskController.logConnection);
+router.post("/session", ingestAuth, rustdeskController.logConnection);
+router.post("/session/log", ingestAuth, rustdeskController.logConnection);
+router.post("/session/start", ingestAuth, rustdeskController.logConnection);
+router.post("/session/end", ingestAuth, rustdeskController.logConnection);
+router.post("/conn/start", ingestAuth, rustdeskController.logConnection);
+router.post("/conn/end", ingestAuth, rustdeskController.logConnection);
+
+// Endpoints de telemetria do RustDesk OSS Client (validados/sanitizados no controller)
 router.post("/heartbeat", rustdeskController.heartbeat);
 router.post("/sysinfo", rustdeskController.sysinfo);
 router.post("/info", rustdeskController.sysinfo);
-router.post("/log", rustdeskController.logConnection);
-router.post("/audit", rustdeskController.logConnection);
-router.post("/audit/log", rustdeskController.logConnection);
-router.post("/audit/conn", rustdeskController.logConnection); // A rota que o RustDesk está usando!
-router.post("/connection", rustdeskController.logConnection);
-router.post("/connection/log", rustdeskController.logConnection);
-router.post("/connect", rustdeskController.logConnection);
-router.post("/conn", rustdeskController.logConnection);
-router.post("/conn/log", rustdeskController.logConnection);
-router.post("/session", rustdeskController.logConnection);
-router.post("/session/log", rustdeskController.logConnection);
-router.post("/session/start", rustdeskController.logConnection);
-router.post("/session/end", rustdeskController.logConnection);
-router.post("/conn/start", rustdeskController.logConnection);
-router.post("/conn/end", rustdeskController.logConnection);
-
-// Rota CORINGA: Captura QUALQUER requisição POST que o RustDesk enviar!
-router.post("*", rustdeskController.logConnection);
 
 module.exports = router;
