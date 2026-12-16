@@ -14,8 +14,12 @@ const sanitizeText = (value, maxLength) => {
 
 const optionalSanitizedField = (maxLength) =>
   z
-    .union([z.string(), z.null(), z.undefined()])
-    .transform((val) => (typeof val === "string" ? sanitizeText(val, maxLength) : null));
+    .union([z.string(), z.number(), z.null(), z.undefined()])
+    .optional()
+    .transform((val) => {
+      if (val === undefined || val === null) return null;
+      return sanitizeText(String(val), maxLength);
+    });
 
 const deviceIdString = z
   .union([z.string(), z.number()])

@@ -78,8 +78,19 @@ exports.getTodayConnections = async (req, res) => {
   }
 };
 
+const parseBodyObject = (body) => {
+  if (typeof body === "string") {
+    try {
+      return JSON.parse(body);
+    } catch {
+      return body;
+    }
+  }
+  return body;
+};
+
 exports.heartbeat = async (req, res) => {
-  const parsed = heartbeatSchema.safeParse(req.body);
+  const parsed = heartbeatSchema.safeParse(parseBodyObject(req.body));
   if (!parsed.success) {
     return res.status(400).json({
       error: "Invalid heartbeat payload",
@@ -114,7 +125,7 @@ exports.heartbeat = async (req, res) => {
 };
 
 exports.sysinfo = async (req, res) => {
-  const parsed = sysinfoSchema.safeParse(req.body);
+  const parsed = sysinfoSchema.safeParse(parseBodyObject(req.body));
   if (!parsed.success) {
     return res.status(400).json({
       error: "Invalid sysinfo payload",
