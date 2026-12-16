@@ -1,0 +1,88 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  labels:
+    app: rustdesk-postgres-backup
+spec:
+  schedule: "0 3 * * *"
+  timeZone: "America/Cuiaba"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: rustdesk-postgres-backup
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: pg-dump
+              image: postgres:16-alpine
+              env:
+                - name: PGHOST
+                  value: "rustdesk-postgres"
+                - name: PGPORT
+                  value: "5432"
+                - name: PGDATABASE
+                  valueFrom:
+                    secretKeyRef:
+                      name: remoteops-secrets
+                      key: POSTGRES_DB
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: remoteops-secrets
+                      key: POSTGRES_USER
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: remoteops-secrets
+                      key: POSTGRES_PASSWORD
+                - name: TZ
+                  value: "America/Cuiaba"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -euo pipefail
+                  TIMESTAMP=$(date +%Y-%m-%d_%H%M)
+                  BACKUP_DIR="/backups"
+                  TMP_FILE="${BACKUP_DIR}/remoteops_${TIMESTAMP}.sql.gz.tmp"
+                  FINAL_FILE="${BACKUP_DIR}/remoteops_${TIMESTAMP}.sql.gz"
+
+                  echo "[BACKUP] Iniciando dump de ${PGDATABASE} em ${TIMESTAMP}..."
+                  pg_dump --no-owner --no-acl --clean --if-exists | gzip -9 > "${TMP_FILE}"
+
+                  # Garante que o arquivo gerado não está vazio
+                  if [ ! -s "${TMP_FILE}" ]; then
+                    echo "[ERROR] Arquivo de backup gerado está vazio!"
+                    rm -f "${TMP_FILE}"
+                    exit 1
+                  fi
+
+                  mv "${TMP_FILE}" "${FINAL_FILE}"
+                  chmod 600 "${FINAL_FILE}"
+                  echo "[BACKUP] Concluído: ${FINAL_FILE} ($(du -h "${FINAL_FILE}" | cut -f1))"
+
+                  # Remove backups com mais de 14 dias
+                  find "${BACKUP_DIR}" -name "remoteops_*.sql.gz" -type f -mtime +14 -delete
+                  echo "[BACKUP] Retenção de 14 dias aplicada."
+              volumeMounts:
+                - name: backup-storage
+                  mountPath: /backups
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 300m
+                  memory: 256Mi
+          volumes:
+            - name: backup-storage
+              hostPath:
+                path: /opt/backups/remoteops-postgres
+                type: DirectoryOrCreate
