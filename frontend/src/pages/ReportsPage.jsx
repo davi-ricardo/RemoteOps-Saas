@@ -74,10 +74,12 @@ const ReportsPage = ({ serviceCategories }) => {
         `/api/reports/export/xls?month=${exportMonth}&year=${exportYear}`,
         { responseType: "blob" }
       );
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const url = window.URL.createObjectURL(
+        new Blob([response.data], { type: "text/csv;charset=utf-8;" })
+      );
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `relatorio_rustdesk_${exportMonth}_${exportYear}.xlsx`);
+      link.setAttribute("download", `relatorio_rustdesk_${exportMonth}_${exportYear}.csv`);
       document.body.appendChild(link);
       link.click();
       link.remove();

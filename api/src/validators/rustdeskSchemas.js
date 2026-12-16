@@ -42,7 +42,7 @@ const heartbeatSchema = z
     const rawId = data.id ?? data.device_id;
     if (rawId === undefined || rawId === null || String(rawId).trim() === "") {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["device_id"],
         message: "id or device_id is required"
       });
@@ -50,7 +50,7 @@ const heartbeatSchema = z
     }
     if (!DEVICE_ID_REGEX.test(String(rawId).trim())) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["device_id"],
         message: "device_id must be 1-50 characters matching [a-zA-Z0-9._-]"
       });
@@ -83,7 +83,7 @@ const sysinfoSchema = z
     if (rawId !== undefined && rawId !== null && String(rawId).trim() !== "") {
       if (!DEVICE_ID_REGEX.test(String(rawId).trim())) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["device_id"],
           message: "device_id must be 1-50 characters matching [a-zA-Z0-9._-]"
         });
@@ -159,7 +159,7 @@ const connectionEventSchema = z
 
     if (!resolvedAction) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["action"],
         message: "action ('start' or 'end') is required"
       });
@@ -175,7 +175,7 @@ const connectionEventSchema = z
 
     if (!fromId && !toId && !data.conn_id && !data.session_id) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["from_device_id"],
         message: "At least one device or session identifier (from_device_id, to_device_id, conn_id, session_id) is required"
       });
@@ -214,7 +214,10 @@ const hbbrIngestSchema = z
   .object({
     request_id: z.string().trim().min(1, "request_id is required").max(64),
     event: z.enum(["start", "pair", "paired", "end", "close", "a_closed", "b_closed"]),
-    ip: z.string().trim().ip({ message: "Invalid IP address" }).optional().nullable(),
+    ip: z.preprocess(
+      (val) => (typeof val === "string" ? val.trim() : val),
+      z.union([z.ipv4(), z.ipv6()], { error: "Invalid IP address" }).optional().nullable()
+    ),
     port: z.coerce.number().int().min(1).max(65535).optional().nullable(),
     side: z.enum(["a", "b"]).optional().nullable(),
     last_line: optionalSanitizedField(500),
@@ -227,7 +230,7 @@ const hbbrIngestSchema = z
         const parsedDate = new Date(val);
         if (Number.isNaN(parsedDate.getTime())) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             message: "Invalid timestamp"
           });
         }

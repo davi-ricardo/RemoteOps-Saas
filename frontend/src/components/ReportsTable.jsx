@@ -93,10 +93,12 @@ const ReportsTable = ({ reports, serviceCategories, onClassifyLog, exportMonth, 
               ))}
             </select>
             <button
+              type="button"
               onClick={onExportXLS}
+              aria-label="Exportar relatório em CSV"
               className="px-4 py-2 bg-gradient-to-r from-success to-emerald-600 hover:opacity-90 text-white rounded-xl text-sm font-medium transition-all border border-border"
             >
-              Exportar XLS
+              Exportar CSV
             </button>
           </div>
         </div>

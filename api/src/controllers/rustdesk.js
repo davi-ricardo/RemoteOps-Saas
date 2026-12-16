@@ -1,5 +1,5 @@
 const fs = require("fs");
-const ExcelJS = require("exceljs");
+const { z } = require("zod");
 const db = require("../db");
 const {
   heartbeatSchema,
@@ -21,13 +21,13 @@ const sanitizeString = (value, maxLength) => {
 const isValidDeviceId = (value) =>
   typeof value === "string" && DEVICE_ID_REGEX.test(value.trim());
 
-const sanitizeExcelCell = (value) => {
-  if (value === null || value === undefined) return "";
-  const str = String(value);
+const sanitizeCsvCell = (value) => {
+  if (value === null || value === undefined) return '""';
+  let str = String(value);
   if (/^[=+\-@\t\r]/.test(str)) {
-    return `'${str}`;
+    str = `'${str}`;
   }
-  return str;
+  return `"${str.replace(/"/g, '""')}"`;
 };
 
 exports.getServerInfo = async (req, res) => {
@@ -83,7 +83,7 @@ exports.heartbeat = async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({
       error: "Invalid heartbeat payload",
-      details: parsed.error.flatten().fieldErrors
+      details: z.flattenError(parsed.error).fieldErrors
     });
   }
 
@@ -118,7 +118,7 @@ exports.sysinfo = async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({
       error: "Invalid sysinfo payload",
-      details: parsed.error.flatten().fieldErrors
+      details: z.flattenError(parsed.error).fieldErrors
     });
   }
 
@@ -212,7 +212,7 @@ exports.logConnection = async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({
       error: "Invalid connection event payload",
-      details: parsed.error.flatten().fieldErrors
+      details: z.flattenError(parsed.error).fieldErrors
     });
   }
 
@@ -595,48 +595,43 @@ exports.exportXLS = async (req, res) => {
       params
     );
 
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet("Relatório");
-
-    worksheet.columns = [
-      { header: "Data/Hora", key: "timestamp", width: 22 },
-      { header: "Origem (Técnico)", key: "from", width: 28 },
-      { header: "Destino (Cliente)", key: "to", width: 28 },
-      { header: "Tipo de Serviço", key: "category", width: 24 },
-      { header: "Ação", key: "action", width: 14 },
-      { header: "Duração (s)", key: "duration", width: 14 }
+    const headers = [
+      "Data/Hora",
+      "Origem (Técnico)",
+      "Destino (Cliente)",
+      "Tipo de Serviço",
+      "Ação",
+      "Duração (s)"
     ];
 
+    const lines = [headers.map(sanitizeCsvCell).join(";")];
     for (const row of result.rows) {
-      worksheet.addRow({
-        timestamp: sanitizeExcelCell(
-          new Date(row.timestamp).toLocaleString("pt-BR", {
-            timeZone: "America/Cuiaba"
-          })
-        ),
-        from: sanitizeExcelCell(row.from_alias || row.from_device_id || "Desconhecido"),
-        to: sanitizeExcelCell(row.to_alias || row.to_device_id || "Desconhecido"),
-        category: sanitizeExcelCell(row.category_name || "Não classificado"),
-        action: sanitizeExcelCell(row.action === "start" ? "Iniciada" : "Finalizada"),
-        duration: row.duration ?? "-"
-      });
+      const cells = [
+        new Date(row.timestamp).toLocaleString("pt-BR", {
+          timeZone: "America/Cuiaba"
+        }),
+        row.from_alias || row.from_device_id || "Desconhecido",
+        row.to_alias || row.to_device_id || "Desconhecido",
+        row.category_name || "Não classificado",
+        row.action === "start" ? "Iniciada" : "Finalizada",
+        row.duration ?? "-"
+      ];
+      lines.push(cells.map(sanitizeCsvCell).join(";"));
     }
 
-    res.setHeader(
-      "Content-Type",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    );
+    const csvContent = "\uFEFF" + lines.join("\r\n");
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader(
       "Content-Disposition",
-      'attachment; filename="relatorio-conexoes.xlsx"'
+      'attachment; filename="relatorio-conexoes.csv"'
     );
 
-    await workbook.xlsx.write(res);
-    res.end();
+    res.send(csvContent);
   } catch (err) {
-    console.error("Error exporting XLS:", err.message);
+    console.error("Error exporting CSV:", err.message);
     if (!res.headersSent) {
-      res.status(500).json({ error: "Failed to export XLS" });
+      res.status(500).json({ error: "Failed to export report" });
     }
   }
 };
@@ -646,7 +641,7 @@ exports.ingestHbbrLogs = async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({
       error: "Invalid HBBR ingest payload",
-      details: parsed.error.flatten().fieldErrors
+      details: z.flattenError(parsed.error).fieldErrors
     });
   }
 
