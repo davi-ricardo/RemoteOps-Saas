@@ -1,174 +1,265 @@
-# RemoteOps SaaS - Painel de Gerenciamento Centralizado
+# RemoteOps SaaS
 
-Este projeto é um painel de gerenciamento SaaS completo para servidores **RustDesk**. Ele permite centralizar o controle de seus servidores de conexão (HBBS/HBBR), gerenciar dispositivos, grupos, usuários, relatórios e tipos de serviço, tudo em uma interface amigável.
+**Plataforma corporativa de gestão operacional, inventário e auditoria de suporte remoto**, construída sobre o ecossistema RustDesk self-hosted — com **soberania total dos dados** e **zero dependência de nuvem de terceiros**.
 
-## 🚀 Funcionalidades e Como Utilizar
+![License](https://img.shields.io/badge/licen%C3%A7a-MIT-green)
+![Backend](https://img.shields.io/badge/backend-Node.js%20%2B%20Express-339933)
+![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Tailwind-61DAFB)
+![Database](https://img.shields.io/badge/database-PostgreSQL%2016-4169E1)
+![Deploy](https://img.shields.io/badge/deploy-K3s%20%7C%20Docker-326CE5)
+![RustDesk](https://img.shields.io/badge/rustdesk--server-1.1.14-blue)
 
-O painel é uma ferramenta completa de gestão de suporte e infraestrutura. Abaixo estão as funções disponíveis:
+## 🎯 Proposta de Valor
 
-### 📱 1. Gerenciamento de Dispositivos (Livro de Endereços)
-- **O que faz**: Lista todos os computadores que utilizam o seu servidor RustDesk.
-- **Recursos**:
-  - IDs aparecem automaticamente ao configurar o RustDesk Client com sua API
-  - Atribuição de apelidos amigáveis (ex: "PC Financeiro 01")
-  - Status em tempo real (Online/Offline) com indicadores coloridos
-  - Filtro por grupos/departamentos
+O **RemoteOps SaaS** é a camada de governança que faltava no seu RustDesk self-hosted: transforma conexões remotas dispersas em um ativo **gerenciável, auditável e mensurável** — feito para empresas, equipes de TI, MSPs e gestores que precisam de **controle, conformidade e SLA**.
 
-### 🏢 2. Grupos por Departamento
-- **O que faz**: Organiza os dispositivos por setores da empresa (RH, TI, Vendas, etc.).
-- **Recursos**:
-  - Criação e gerenciamento de grupos
-  - Vinculação de dispositivos a grupos
-  - Botão "Ver IDs" para filtrar rapidamente dispositivos de um grupo
-  - Filtro por grupo na lista de dispositivos
+### Problemas corporativos que resolvemos
 
-### 📜 3. Relatórios de Conexão (Auditoria)
-- **O que faz**: Registra o histórico de quem acessou qual máquina e por quanto tempo.
-- **Recursos**:
-  - Logs de conexões iniciadas e finalizadas
-  - Identificação automática de técnico (origem) e cliente (destino)
-  - Classificação de logs por **Tipos de Serviço**
-  - **Exportação para Excel (XLSX)** por mês/ano
-  - Útil para auditoria de segurança e controle de produtividade
+| Dor corporativa | Como o RemoteOps resolve |
+|---|---|
+| Falta de rastreabilidade das conexões remotas | Registro completo de cada sessão (origem, destino, duração e eventos) + ingestão do `hbbr`. |
+| Ativos desorganizados por setor/cliente | Inventário automático por telemetria e agrupamento por departamentos/clientes. |
+| Dificuldade de gestão de técnicos | RBAC (Admin/User), JWT, rate limiting e administração central de acessos. |
+| Ausência de relatórios gerenciais para SLA | Painel de conexões, filtros avançados e exportação compatível com Excel/CSV. |
+| Dependência de nuvem de terceiros | Deploy self-hosted em K3s/Docker, com os dados 100% sob seu controle. |
 
-### 🏷️ 4. Tipos de Serviço
-- **O que faz**: Cria categorias para classificar os atendimentos (ex: Problema na impressora, Instalação de software).
-- **Recursos**:
-  - Criação, edição e exclusão de categorias
-  - Vinculação de categorias aos logs de conexão
-  - Apenas administradores podem gerenciar tipos de serviço
+## 🧩 Módulos e Diferenciais
 
-### 👥 5. Gerenciamento de Usuários
-- **O que faz**: Controla quem tem permissão para acessar o painel administrativo.
-- **Recursos**:
-  - Criação de contas para técnicos
-  - Níveis de acesso: **Admin** (acesso total) ou **User** (acesso limitado)
-  - Login tanto por **Nome de Usuário** quanto por **E-mail**
-  - Ativação/desativação de usuários
+### 📡 Inventário Automático e Livro de Endereços
+- **Benefício de negócio:** visão única e sempre atualizada de todos os ativos, sem planilhas manuais.
+- **Capacidade técnica:** descoberta automática via telemetria do cliente (`POST /api/heartbeat` e `POST /api/sysinfo`), status **online/offline em tempo real**, apelidos customizados (`POST /api/alias`) e agrupamento por departamento/cliente (`/api/groups`).
 
-### 🔗 6. Sincronização Nativa com RustDesk App
-- **O que faz**: Alimenta o "Address Book" do próprio aplicativo RustDesk.
-- **Como usar**:
-  - Ao logar no RustDesk Client com as credenciais do painel, os contatos aparecem automaticamente na lista do app
+### 📜 Auditoria e Rastreabilidade de Sessões
+- **Benefício de negócio:** conformidade e SLA com histórico de quem acessou o quê, quando e por quanto tempo.
+- **Capacidade técnica:** registro de conexões (origem, destino, duração, eventos e ingestão do `hbbr` via `POST /api/ingest/hbbr`), painel de conexões (`GET /api/reports`) com filtros por período/categoria/texto e **exportação de relatórios em CSV** (`GET /api/reports/export/xls`), em UTF-8 com BOM e separador `;` (abre direto no Excel).
 
-## 🛠️ Tecnologias Utilizadas
+### 🔐 Gestão Operacional e Controle de Acesso (RBAC)
+- **Benefício de negócio:** acesso controlado por perfil, com governança de técnicos e tipos de serviço.
+- **Capacidade técnica:** administração de usuários (`/api/users`), grupos (`/api/groups`) e tipos de serviço (`/api/service-categories`); autenticação **JWT**, rate limiting no login, middlewares `authenticate`/`adminOnly` e validação estrita de payloads com **Zod v4**.
+
+### 🏗️ Infraestrutura Resiliente e Self-Hosted
+- **Benefício de negócio:** soberania total dos dados, sem lock-in de nuvem de terceiros.
+- **Capacidade técnica:** deploy pronto para **Kubernetes (K3s)** e **Docker Compose**, com **backup diário automatizado** do PostgreSQL (`CronJob`) e sondas de liveness/readiness.
+
+## 🏛️ Arquitetura e Stack Tecnológica
+
+```text
+        ┌──────────────────────────────────────────────────────────────────┐
+        │                        Cluster K3s (VPS Linux)                   │
+        │                                                                  │
+ Client ─┤  ┌───────────────┐        ┌───────────────┐                    │
+ RustDesk│  │ RustDesk Srv  │        │   Frontend    │  NodePort 30080    │
+  (hbbs/ ├─▶│ hbbs / hbbr   │        │ Nginx + React │──────────────▶ 🌐   │
+   hbbr)│  │  1.1.14       │        │  + Tailwind   │                    │
+        │  └──────┬────────┘        └───────┬───────┘                    │
+        │         │ heartbeat/sysinfo       │ proxy /api/                │
+        │         ▼                         ▼                            │
+        │  ┌───────────────────────────────────────┐                     │
+        │  │        API  (Node.js + Express)       │  ClusterIP 3000     │
+        │  │       Zod v4 · JWT · Helmet · RBAC    │                     │
+        │  └───────────────────┬───────────────────┘                     │
+        │                      │ SQL                                     │
+        │                      ▼                                         │
+        │            ┌─────────────────────┐                             │
+        │            │  PostgreSQL 16      │  ClusterIP 5432 (interna)   │
+        │            │  + Backup CronJob   │                             │
+        │            └─────────────────────┘                             │
+        └──────────────────────────────────────────────────────────────────┘
+```
 
 | Camada | Tecnologias |
-|--------|--------------|
-| Frontend | React, Axios, Vite, Nginx |
-| Backend | Node.js, Express, JWT, bcryptjs, Helmet, ExcelJS |
-| Banco de Dados | PostgreSQL 16 |
-| Infraestrutura | Docker, Docker Compose, K3s |
-| Servidor RustDesk | HBBS/HBBR (`rustdesk/rustdesk-server:1.1.14`) |
+|--------|-------------|
+| **Frontend** | React 18, React Router 7, TailwindCSS, Vite 5, Axios, Nginx |
+| **Backend** | Node.js 20, Express 4, JWT (`jsonwebtoken`), bcryptjs, Helmet, express-rate-limit |
+| **Validação** | Zod v4 (schemas de heartbeat, sysinfo, eventos de conexão e ingestão `hbbr`) |
+| **Banco de Dados** | PostgreSQL 16 (`postgres:16-alpine`) |
+| **Servidor RustDesk** | hbbs / hbbr (`rustdesk/rustdesk-server:1.1.14`) |
+| **Infraestrutura** | Docker Compose e Kubernetes (K3s) |
+
+### 🔥 Portas de Rede (Firewall da VPS)
+
+| Porta | Protocolo | Serviço | Exposição |
+|-------|-----------|---------|-----------|
+| `21115` | TCP | hbbs (NAT test) | Pública |
+| `21116` | TCP | hbbs (ID / sinalização) | Pública |
+| `21116` | UDP | hbbs (ID / sinalização) | Pública |
+| `21117` | TCP | hbbr (Relay) | Pública |
+| `21118` | TCP | hbbs (WebSocket) | Pública |
+| `21119` | TCP | hbbr (WebSocket) | Pública |
+| `30080` | TCP | Painel Web (NodePort do Frontend) | Pública |
+| `443` | TCP | HTTPS via proxy reverso | Pública |
+| `5432` | TCP | PostgreSQL | **Interna** (ClusterIP) |
+| `3000` | TCP | API | **Interna** (ClusterIP) |
+
+*Comando rápido (UFW):*
+```bash
+ufw allow 21115:21119/tcp && ufw allow 21116/udp && ufw allow 30080/tcp && ufw allow 443/tcp
+```
 
 ## 📋 Pré-requisitos
 
-Antes de começar, você precisará ter instalado:
-- [Docker](https://www.docker.com/)
-- [Docker Compose](https://docs.docker.com/compose/)
-- [Git](https://git-scm.com/)
+- **VPS Linux** limpa (Ubuntu/Debian recomendado) com IP público ou domínio
+- **[K3s](https://docs.k3s.io/)** instalado (`curl -sfL https://get.k3s.io | sh -`)
+- **[Docker](https://www.docker.com/)** (para o build local das imagens)
+- **[Git](https://git-scm.com/)**
+- `kubectl` configurado (o K3s já disponibiliza o `k3s kubectl`)
 
-## ⚙️ Configuração e Instalação
+## 🚀 Guia de Implantação em Produção (K3s)
 
-### 💻 Local (Desenvolvimento)
-1. **Clone o repositório:**
-   ```bash
-   git clone https://github.com/davi-ricardo/rustdesk-saas.git
-   cd rustdesk-saas
-   ```
+Passo a passo exato e reproduzível para subir o RemoteOps SaaS em uma VPS Linux limpa.
 
-2. **Configure o arquivo `.env`:**
-   ```bash
-   cp .env.example .env
-   ```
-   Preencha todas as variáveis obrigatórias (`POSTGRES_PASSWORD`, `JWT_SECRET`, `RUSTDESK_INGEST_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CORS_ORIGIN`, `RUSTDESK_SERVER_HOST`).
+### 1. Clonar o repositório
 
-3. **Suba os containers:**
-   ```bash
-   docker compose up -d --build
-   ```
+```bash
+git clone https://github.com/davi-ricardo/RemoteOps-Saas.git
+cd RemoteOps-Saas
+```
 
-### ☁️ Produção (VPS / Docker Compose ou K3s)
-Projeto preparado para implantação atrás de proxy reverso HTTPS (Nginx/Traefik/Caddy).
+### 2. Configurar os segredos do cluster
 
-1. **Configuração de Firewall (somente portas necessárias):**
-   - **443 (TCP)**: Painel Web + proxy `/api/` via HTTPS (apontando para `127.0.0.1:8080` no Compose ou `127.0.0.1:30080` no K3s)
-   - **21115-21119 (TCP/UDP)**: Protocolos nativos do RustDesk (HBBS/HBBR)
-   - As portas do **PostgreSQL (`5432`)** e da **API (`3000`)** permanecem internas e não devem ser expostas na internet.
+O K3s lê todas as credenciais de um único `Secret` chamado `remoteops-secrets`. Crie-o a partir do exemplo e **preencha todos os valores**:
 
-   *Comando rápido (UFW):*
-   ```bash
-   ufw allow 443/tcp && ufw allow 21115:21119/tcp && ufw allow 21116/udp
-   ```
+```bash
+cp deploy/k3s/01-secrets.example.yaml deploy/k3s/01-secrets.yaml
+# Edite deploy/k3s/01-secrets.yaml com segredos fortes e o seu domínio real
+```
 
-2. **Deploy com Docker Compose:**
-   ```bash
-   cp .env.example .env
-   # Edite o .env com segredos fortes e seu domínio
-   docker compose up -d --build
-   ```
+> ⚠️ **Atenção:** `deploy/k3s/01-secrets.yaml` está no `.gitignore` e **nunca deve ser commitado**. Apenas o `01-secrets.example.yaml` é versionado.
 
-3. **Deploy com K3s (`deploy/k3s/`):**
-   ```bash
-   cp deploy/k3s/01-secrets.example.yaml deploy/k3s/01-secrets.yaml
-   # Edite deploy/k3s/01-secrets.yaml com segredos reais
-   kubectl apply -f deploy/k3s/
-   ```
+| Chave | Descrição | Regra |
+|-------|-----------|-------|
+| `POSTGRES_DB` | Nome do banco de dados | Livre (ex.: `rustdesk`) |
+| `POSTGRES_USER` | Usuário do PostgreSQL | Livre (ex.: `rustdesk`) |
+| `POSTGRES_PASSWORD` | Senha do PostgreSQL | Senha forte |
+| `JWT_SECRET` | Assinatura dos tokens JWT | **mín. 32 caracteres** |
+| `ADMIN_EMAIL` | E-mail do admin inicial | E-mail válido |
+| `ADMIN_PASSWORD` | Senha do admin inicial | **mín. 10 caracteres** |
+| `RUSTDESK_INGEST_SECRET` | Segredo de ingestão/auditoria (`x-ingest-secret`) | **mín. 24 caracteres** |
+| `CORS_ORIGIN` | Origem(ns) permitidas (separadas por vírgula) | ex.: `https://rustdesk.seudominio.com.br` |
 
-## 🔐 Segurança e Acesso
+> O exemplo também inclui `DATABASE_URL`, `RUSTDESK_SERVER_HOST` e `RUSTDESK_PUBLIC_KEY`. O `DATABASE_URL` deve apontar para o serviço `rustdesk-postgres:5432`.
 
-Configure as variáveis obrigatórias no `.env` (Compose) ou no `Secret` `remoteops-secrets` (K3s):
+### 3. Build das imagens e importação no K3s
 
-- `JWT_SECRET`: Segredo para assinatura de tokens JWT (mínimo 32 caracteres)
-- `RUSTDESK_INGEST_SECRET`: Segredo compartilhado (`x-ingest-secret`) para rotas de ingestão/auditoria (mínimo 24 caracteres)
-- `ADMIN_EMAIL`: E-mail do administrador inicial criado na primeira inicialização
-- `ADMIN_PASSWORD`: Senha forte do administrador inicial (mínimo 10 caracteres; sincronizada apenas na criação inicial com `ON CONFLICT DO NOTHING`)
-- `CORS_ORIGIN`: Origem(ns) permitidas separadas por vírgula (ex.: `https://rustdesk.seudominio.com.br`)
+As imagens são construídas localmente e importadas **direto no containerd do K3s** (sem registry):
+
+```bash
+docker build -t rustdesk-saas-api:1.0.0 ./api
+docker build -t rustdesk-saas-frontend:1.0.0 ./frontend
+
+docker save rustdesk-saas-api:1.0.0 | k3s ctr images import -
+docker save rustdesk-saas-frontend:1.0.0 | k3s ctr images import -
+```
+
+### 4. Aplicar os manifestos (em ordem)
+
+```bash
+kubectl apply -f deploy/k3s/01-secrets.yaml
+kubectl apply -f deploy/k3s/02-postgres.yaml
+kubectl apply -f deploy/k3s/03-rustdesk-server.yaml
+kubectl apply -f deploy/k3s/04-api.yaml
+kubectl apply -f deploy/k3s/05-frontend.yaml
+kubectl apply -f deploy/k3s/06-postgres-backup-cronjob.yaml
+```
+
+Acompanhe a subida dos pods:
+
+```bash
+kubectl get pods -w
+```
+
+### 5. Backup Automático e Restauração do PostgreSQL
+
+O manifesto `06-postgres-backup-cronjob.yaml` cria um **CronJob** que executa `pg_dump` de forma **diária às 03:00 (`America/Cuiaba`)**, gravando arquivos comprimidos em `/opt/backups/remoteops-postgres` no host, com **retenção de 14 dias** (backups mais antigos são removidos automaticamente).
+
+**Disparar um backup manual imediato:**
+
+```bash
+kubectl create job --from=cronjob/postgres-backup postgres-backup-manual
+kubectl logs -f job/postgres-backup-manual
+```
+
+**Restaurar um backup** (arquivo `remoteops_YYYY-MM-DD_HHMM.sql.gz`):
+
+```bash
+gunzip -c /opt/backups/remoteops-postgres/remoteops_2026-12-17_0300.sql.gz \
+  | kubectl exec -i deploy/postgres -- psql -U rustdesk -d rustdesk
+```
+
+> Os dumps são gerados com `--clean --if-exists`, permitindo restauração segura sobre um banco existente.
 
 ## 🖥️ Como Acessar
 
-Após o deploy e configuração do proxy reverso HTTPS:
-- **Painel Administrativo**: `https://seu-dominio` (servido internamente na porta `8080` no Compose ou NodePort `30080` no K3s, com proxy `/api/` interno para `http://api:3000`)
+- **Painel Administrativo:** `http://<IP_OU_DOMINIO_DA_VPS>:30080` (NodePort do Frontend no K3s)
+- **Produção com HTTPS:** atrás de um proxy reverso apontando para `127.0.0.1:30080`
 
-### Credenciais Iniciais:
-- **Usuário/E-mail**: Valor definido em `ADMIN_EMAIL` (ou `administrador`)
-- **Senha**: Valor definido em `ADMIN_PASSWORD` no `.env` / `Secret`
+### Credenciais Iniciais
 
-## 🔌 Configurando o RustDesk Client
+- **Usuário/E-mail:** valor definido em `ADMIN_EMAIL`
+- **Senha:** valor definido em `ADMIN_PASSWORD`
 
-Para que os dispositivos apareçam no painel:
-1. Abra o RustDesk Client
-2. Vá em **Configurações > Rede**
-3. Preencha:
-   - **ID Server**: Domínio/IP do seu servidor (`RUSTDESK_SERVER_HOST`)
-   - **Relay Server**: Domínio/IP do seu servidor (`RUSTDESK_SERVER_HOST`)
-   - **Key**: Chave pública (disponível no painel para usuários autenticados)
-   - **API Server**: `https://seu-dominio` (o tráfego `/api/*` é roteado via proxy reverso para a API interna)
+> O usuário administrador é criado apenas na primeira inicialização (comportamento idempotente).
+
+## 🐹 Configuração dos Clientes RustDesk (Onboarding de Máquinas)
+
+### Obtendo a Public Key
+
+A chave pública (`id_ed25519.pub`) pode ser obtida de duas formas:
+
+1. **Pelo painel web:** na aba **Dispositivos**, no cartão de informações do servidor (campos ID Server / Relay Server / Key).
+2. **Direto no pod do `hbbs`:**
+
+```bash
+kubectl exec deploy/hbbs -- cat /root/id_ed25519.pub
+```
+
+### Preenchendo o Cliente
+
+No RustDesk Client, abra **Configurações → Rede → Servidor ID/Relay** e preencha os **4 campos**:
+
+| Campo | Valor |
+|-------|-------|
+| **Servidor de ID** | `<IP_OU_DOMINIO_DA_VPS>` |
+| **Servidor de Retransmissão (Relay)** | `<IP_OU_DOMINIO_DA_VPS>` |
+| **Servidor da API** | `http://<IP_OU_DOMINIO_DA_VPS>:30080` |
+| **Key** | `<CHAVE_PUBLICA_ED25519>` |
+
+> ⚠️ O campo **Servidor da API** é **obrigatório** para o envio automático de `heartbeat` e `sysinfo` — sem ele, o dispositivo não aparece no inventário e a auditoria de sessões não é alimentada.
 
 ## 📂 Estrutura do Projeto
 
 ```text
-rustdesk-saas/
-├── api/                  # Backend Node.js (Express + PostgreSQL)
+RemoteOps-Saas/
+├── api/                        # Backend Node.js (Express + PostgreSQL)
+│   ├── migrations/             # Migrações SQL versionadas
 │   ├── src/
-│   │   ├── controllers/  # Lógica de negócio
-│   │   ├── middleware/   # Autenticação JWT
-│   │   ├── routes/       # Definição de rotas
-│   │   ├── db.js         # Conexão com PostgreSQL
-│   │   └── index.js      # Arquivo principal do servidor
-│   ├── Dockerfile
-│   └── package.json
-├── frontend/             # Frontend React (Vite)
+│   │   ├── controllers/        # Regras de negócio
+│   │   ├── middleware/         # Autenticação JWT / RBAC / ingestão
+│   │   ├── routes/             # Definição das rotas da API
+│   │   ├── services/           # Rotinas de manutenção
+│   │   ├── validators/         # Schemas Zod v4
+│   │   ├── db.js               # Conexão com PostgreSQL
+│   │   └── index.js            # Bootstrap do servidor
+│   ├── tests/                  # Testes de segurança
+│   └── Dockerfile
+├── frontend/                   # Frontend React (Vite + TailwindCSS)
 │   ├── src/
-│   │   ├── services/     # Cliente HTTP (Axios)
-│   │   ├── App.jsx       # Interface principal
-│   │   └── main.jsx
-│   ├── Dockerfile
-│   └── package.json
-├── data/                 # Dados e chaves do RustDesk
-├── pgdata/               # Dados persistentes do PostgreSQL
-├── DOCUMENTACAO.md       # Documentação completa do código
-└── docker-compose.yml    # Orquestração Docker
+│   │   ├── components/         # Tabelas, modais e cards
+│   │   ├── contexts/           # Preferências, notificações e toasts
+│   │   ├── layouts/            # Layout do dashboard
+│   │   ├── pages/              # Dashboard, Dispositivos, Relatórios, etc.
+│   │   └── services/           # Cliente HTTP (Axios)
+│   ├── nginx.conf              # Servidor estático + proxy /api/
+│   └── Dockerfile
+├── deploy/k3s/                 # Manifestos Kubernetes (K3s)
+│   ├── 01-secrets.example.yaml
+│   ├── 02-postgres.yaml
+│   ├── 03-rustdesk-server.yaml
+│   ├── 04-api.yaml
+│   ├── 05-frontend.yaml
+│   └── 06-postgres-backup-cronjob.yaml
+├── docker-compose.yml          # Orquestração Docker (alternativa ao K3s)
+└── README.md
 ```
 
 ## 📄 Licença
